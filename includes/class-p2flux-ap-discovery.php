@@ -91,6 +91,9 @@ class P2Flux_AP_Discovery {
 		$path   = (string) wp_parse_url( $uri, PHP_URL_PATH );
 		$home   = untrailingslashit( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) );
 		$wanted = $home . '/.well-known/x402';
+		if ( untrailingslashit( $path ) === $wanted . '/pass' ) {
+			P2Flux_AP_Gate::sell_pass();
+		}
 		if ( untrailingslashit( $path ) !== $wanted ) {
 			return;
 		}
@@ -132,6 +135,7 @@ class P2Flux_AP_Discovery {
 			),
 			'note'        => 'Single posts in these types and categories answer AI agents with HTTP 402 and an x402 requirement. A post may carry its own price.',
 			'accepts'     => is_wp_error( $accepts ) ? array() : $accepts,
+			'pass'        => P2Flux_AP_Gate::pass_offer(),
 		);
 	}
 }

@@ -38,6 +38,13 @@ class P2Flux_AP_Gate {
 	private static $agent = null;
 
 	/**
+	 * Cached answer of has_pass() for this request.
+	 *
+	 * @var bool|null
+	 */
+	private static $pass = null;
+
+	/**
 	 * Hooks.
 	 *
 	 * @return void
@@ -125,7 +132,7 @@ class P2Flux_AP_Gate {
 	 * @return string|null
 	 */
 	public static function price_of( $post, $url = '' ) {
-		if ( ! $post instanceof WP_Post || 'publish' !== $post->post_status || post_password_required( $post ) ) {
+		if ( ! $post instanceof WP_Post || 'publish' !== $post->post_status || post_password_required( $post ) || self::has_pass() ) {
 			return null;
 		}
 		$categories = 'post' === $post->post_type ? wp_get_post_categories( $post->ID ) : array();
@@ -237,7 +244,7 @@ class P2Flux_AP_Gate {
 			return $result;
 		}
 		$route = $request->get_route();
-		$price = P2Flux_AP_Rules::price_for_route( P2Flux_AP_Settings::get(), $route );
+		$price = self::has_pass() ? null : P2Flux_AP_Rules::price_for_route( P2Flux_AP_Settings::get(), $route );
 		$post  = null;
 		if ( null === $price && 'GET' === $request->get_method() && self::is_agent() && preg_match( '#^/wp/v2/([a-z0-9_-]+)/(\d+)$#', $route, $m ) ) {
 			$post = get_post( (int) $m[2] );
@@ -497,7 +504,7 @@ class P2Flux_AP_Gate {
 			'status'  => 402,
 			'headers' => array( 'PAYMENT-REQUIRED' => base64_encode( wp_json_encode( $required ) ) ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- the x402 header format.
 			// The summary goes in the body only: the header stays small for every proxy (a long one fails as 502).
-			'body'    => null !== $preview ? $required + array( 'preview' => $preview ) : $required,
+			'body'    => $required + ( null !== $preview ? array( 'preview' => $preview ) : array() ) + ( $post_id && null !== self::pass_offer() ? array( 'pass' => self::pass_offer() ) : array() ),
 		);
 	}
 
@@ -538,6 +545,77 @@ class P2Flux_AP_Gate {
 		);
 	}
 
+	/** The key site passes are signed with: this site's own secret. */
+	private static function pass_key() {
+		return wp_salt( 'auth' ) . '|p2flux-site-pass';
+	}
+
+	/**
+	 * Whether the request carries a valid site pass of this site (posts and routes are then free).
+	 *
+	 * @return bool
+	 */
+	public static function has_pass() {
+		if ( null === self::$pass ) {
+			self::$pass = false;
+			foreach ( self::access_tokens() as $token ) {
+				if ( null !== P2Flux_AP_Rules::pass_expires( $token, self::pass_key(), time() ) ) {
+					self::$pass = true;
+					break;
+				}
+			}
+		}
+		return self::$pass;
+	}
+
+	/**
+	 * The site pass offer, or null when the owner offers none.
+	 *
+	 * @return array{url: string, price: string, days: int}|null
+	 */
+	public static function pass_offer() {
+		$s = P2Flux_AP_Settings::get();
+		if ( '' === $s['pass_price'] || null === P2Flux_AP_Rules::normalise_price( $s['pass_price'] ) ) {
+			return null;
+		}
+		return array(
+			'url'   => home_url( '/.well-known/x402/pass' ),
+			'price' => $s['pass_price'],
+			'days'  => (int) $s['pass_days'],
+		);
+	}
+
+	/**
+	 * Sell a site pass: paid like a page, answered with the token (P2Flux-Access-Token) and its expiry.
+	 *
+	 * @return never
+	 */
+	public static function sell_pass() {
+		P2Flux_AP_Cache::no_store();
+		$offer = self::pass_offer();
+		if ( null === $offer ) {
+			self::send( array( 'status' => 404, 'headers' => array(), 'body' => array( 'error' => 'no_site_pass' ) ) );
+		}
+		$decision = self::charge( $offer['price'], $offer['url'], 0, 'application/json' );
+		if ( true !== $decision['ok'] ) {
+			self::send( $decision );
+		}
+		$expires = time() + DAY_IN_SECONDS * $offer['days'];
+		$token   = P2Flux_AP_Rules::pass_token( $expires, self::pass_key(), random_bytes( 4 ) );
+		$until   = gmdate( 'Y-m-d\TH:i:s\Z', $expires );
+		header( 'P2Flux-Access-Token: ' . $token );
+		header( 'P2Flux-Access-Expires: ' . $until );
+		status_header( 200 );
+		header( 'Content-Type: application/json; charset=utf-8' );
+		echo wp_json_encode(
+			array(
+				'access_until' => $until,
+				'note'         => 'Send this token in the P2Flux-Access-Token header to read every paid post and route of this site until then.',
+			)
+		);
+		exit;
+	}
+
 	/**
 	 * Tests only: forget what this request decided.
 	 *
@@ -545,6 +623,7 @@ class P2Flux_AP_Gate {
 	 */
 	public static function reset() {
 		self::$agent     = null;
+		self::$pass      = null;
 		self::$paid_post = 0;
 	}
 }

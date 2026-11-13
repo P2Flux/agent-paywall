@@ -32,6 +32,8 @@ class P2Flux_AP_Settings {
 			'prepaid'         => 'yes',
 			'directory'       => 'yes',
 			'preview'         => 'no',
+			'pass_price'      => '',
+			'pass_days'       => 30,
 		);
 	}
 
@@ -140,6 +142,16 @@ class P2Flux_AP_Settings {
 		} else {
 			$clean['default_price'] = $price;
 		}
+
+		// Site pass: empty = not offered.
+		$pass_raw            = isset( $input['pass_price'] ) ? trim( sanitize_text_field( (string) $input['pass_price'] ) ) : '';
+		$pass                = '' === $pass_raw ? '' : P2Flux_AP_Rules::normalise_price( $pass_raw );
+		$clean['pass_price'] = null === $pass ? $old['pass_price'] : $pass;
+		if ( null === $pass ) {
+			self::error( 'pass', __( 'The site pass price is not a valid amount. The previous one is kept.', 'p2flux-agent-paywall' ) );
+		}
+		$days               = isset( $input['pass_days'] ) ? (int) $input['pass_days'] : 30;
+		$clean['pass_days'] = max( 1, min( 365, $days ) );
 
 		$types                    = get_post_types( array( 'public' => true ) );
 		$clean['paid_post_types'] = array_values( array_intersect( array_map( 'sanitize_key', (array) ( $input['paid_post_types'] ?? array() ) ), array_diff( $types, array( 'attachment' ) ) ) );
@@ -398,6 +410,15 @@ class P2Flux_AP_Settings {
 						<td>
 							<input id="p2flux-ap-price" class="small-text" type="text" inputmode="decimal" name="<?php echo esc_attr( $name ); ?>[default_price]" value="<?php echo esc_attr( $s['default_price'] ); ?>"> USDC
 							<p class="description"><?php esc_html_e( 'What an agent pays to read one page or call one route. At least 0.001; under 0.01 it is that price from a prepaid balance and 0.01 paid one by one. A single post can have its own price, set in the editor.', 'p2flux-agent-paywall' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="p2flux-ap-pass"><?php esc_html_e( 'Site pass', 'p2flux-agent-paywall' ); ?></label></th>
+						<td>
+							<input id="p2flux-ap-pass" class="small-text" type="text" inputmode="decimal" name="<?php echo esc_attr( $name ); ?>[pass_price]" value="<?php echo esc_attr( $s['pass_price'] ); ?>"> USDC
+							<?php esc_html_e( 'for', 'p2flux-agent-paywall' ); ?>
+							<input class="small-text" type="number" min="1" max="365" name="<?php echo esc_attr( $name ); ?>[pass_days]" value="<?php echo esc_attr( (string) $s['pass_days'] ); ?>"> <?php esc_html_e( 'days', 'p2flux-agent-paywall' ); ?>
+							<p class="description"><?php esc_html_e( 'Optional. One payment for unlimited reading of all paid posts and routes for that many days - agents that read a lot choose it. Empty: not offered. Paid files keep their own price.', 'p2flux-agent-paywall' ); ?></p>
 						</td>
 					</tr>
 					<tr>

@@ -302,6 +302,42 @@ await check('preview (owner opts in): the 402, lists and the directory show the 
     wp('post', 'delete', id, withExcerpt, '--force')
   }
 })
+await check('site pass: offered in the 402 and the document, sold like a page, then every paid post and route is free until it ends', async () => {
+  setSettings({ pass_price: '2', pass_days: 30 })
+  try {
+    let r = await get(rel(paid.url))
+    assert.equal(r.status, 402)
+    assert.deepEqual(JSON.parse(r.text).pass, { url: `${SITE}/.well-known/x402/pass`, price: '2', days: 30 })
+    assert.deepEqual(JSON.parse((await get('/.well-known/x402', { ua: CHROME })).text).pass, { url: `${SITE}/.well-known/x402/pass`, price: '2', days: 30 })
+    // Unpaid: the pass costs what it says.
+    r = await get('/.well-known/x402/pass')
+    assert.equal(r.status, 402)
+    assert.equal(decode(r.headers.get('payment-required')).accepts[0].amount, '2000000')
+    r = await get('/.well-known/x402/pass', { payment: pay('pass-1') })
+    assert.equal(r.status, 200, r.text)
+    const token = r.headers.get('p2flux-access-token')
+    assert.match(token, /^[A-Za-z0-9_-]{43}$/)
+    assert.ok(Date.parse(r.headers.get('p2flux-access-expires')) > Date.now() + 29 * 86400_000)
+    assert.match(r.headers.get('cache-control'), /no-store/)
+    const before = calls()
+    const withPass = { extra: { 'p2flux-access-token': token } }
+    r = await get(rel(paid.url), withPass)
+    assert.equal(r.status, 200)
+    assert.match(r.text, /POST-SECRET-1/)
+    r = await get(rel(paid2.url), withPass)
+    assert.match(r.text, /POST-SECRET-2/)
+    assert.equal(calls(), before, 'reading with a pass asks P2Flux nothing')
+    // A forged or foreign token opens nothing.
+    r = await get(rel(paid.url), { extra: { 'p2flux-access-token': token.slice(0, -2) + (token.endsWith('AA') ? 'BB' : 'AA') } })
+    assert.equal(r.status, 402)
+    // Off again: the old pass still works until it ends, but none is sold.
+    setSettings({ pass_price: '' })
+    assert.equal((await get('/.well-known/x402/pass')).status, 404)
+    assert.equal(JSON.parse((await get(rel(paid.url))).text).pass, undefined)
+  } finally {
+    setSettings()
+  }
+})
 await check('/.well-known/x402 says what is paid and for how much', async () => {
   const r = await get('/.well-known/x402', { ua: CHROME })
   assert.equal(r.status, 200)

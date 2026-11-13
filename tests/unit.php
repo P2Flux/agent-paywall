@@ -272,6 +272,19 @@ check( 'unknown shortcode: its enclosed text never shows', false === strpos( P2F
 $cjk = str_repeat( '日本語の文章です', 40 );
 $sum = P2Flux_AP_Rules::summary( '', $cjk );
 check( 'text without spaces: a third at most, in characters', '' !== $sum && mb_strlen( $sum ) <= 121 && mb_strlen( $sum ) - 1 <= intdiv( mb_strlen( $cjk ), 3 ), (string) mb_strlen( $sum ) );
+echo "site pass\n";
+$key  = 'k1';
+$tok  = P2Flux_AP_Rules::pass_token( 2000000000, $key, 'abcd' );
+check( 'token is the access-token format', 1 === preg_match( '/^[A-Za-z0-9_-]{43}$/', $tok ), $tok );
+check( 'valid until its expiry', 2000000000 === P2Flux_AP_Rules::pass_expires( $tok, $key, 1900000000 ) );
+check( 'expired: refused', null === P2Flux_AP_Rules::pass_expires( $tok, $key, 2000000000 ) );
+check( 'another site\'s key: refused', null === P2Flux_AP_Rules::pass_expires( $tok, 'k2', 1900000000 ) );
+$raw    = base64_decode( strtr( $tok, '-_', '+/' ) . '=' );
+$longer = rtrim( strtr( base64_encode( pack( 'N', 2100000000 ) . substr( $raw, 4 ) ), '+/', '-_' ), '=' );
+check( 'expiry changed by hand: refused', null === P2Flux_AP_Rules::pass_expires( $longer, $key, 1900000000 ) );
+check( 'garbage: refused', null === P2Flux_AP_Rules::pass_expires( str_repeat( 'A', 43 ), $key, 0 ) && null === P2Flux_AP_Rules::pass_expires( 'short', $key, 0 ) );
+check( 'pass off by default', '' === P2Flux_AP_Settings::defaults()['pass_price'] );
+
 check( 'off by default', 'no' === P2Flux_AP_Settings::defaults()['preview'] );
 
 // The few WordPress functions P2Flux_AP_Cache::sync() and purge() touch, recorded.

@@ -206,4 +206,44 @@ class P2Flux_AP_Rules {
 		}
 		return mb_strlen( $text ) > 400 ? rtrim( mb_substr( $text, 0, 399 ) ) . "\u{2026}" : $text;
 	}
+
+	/**
+	 * A site-pass token: 32 bytes as base64url (43 characters, the P2Flux-Access-Token format) - the expiry
+	 * (4 bytes), a nonce (4 bytes) and 24 bytes of HMAC-SHA256 over both. Nothing is stored: the site checks
+	 * it with its own key. Changing the key (WordPress salts) ends every pass.
+	 *
+	 * @param int    $expires Unix time.
+	 * @param string $key     Secret.
+	 * @param string $nonce   4 random bytes.
+	 * @return string
+	 */
+	public static function pass_token( $expires, $key, $nonce ) {
+		$head = pack( 'N', (int) $expires ) . substr( (string) $nonce, 0, 4 );
+		$raw  = $head . substr( hash_hmac( 'sha256', $head, $key, true ), 0, 24 );
+		return rtrim( strtr( base64_encode( $raw ), '+/', '-_' ), '=' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- token encoding.
+	}
+
+	/**
+	 * When a site-pass token runs out, or null if it is not one of this site's or has run out.
+	 *
+	 * @param string $token Token.
+	 * @param string $key   Secret.
+	 * @param int    $now   Unix time.
+	 * @return int|null
+	 */
+	public static function pass_expires( $token, $key, $now ) {
+		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{43}$/', (string) $token ) ) {
+			return null;
+		}
+		$raw = base64_decode( strtr( $token, '-_', '+/' ) . '=', true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- token encoding.
+		if ( false === $raw || 32 !== strlen( $raw ) ) {
+			return null;
+		}
+		$head = substr( $raw, 0, 8 );
+		if ( ! hash_equals( substr( hash_hmac( 'sha256', $head, $key, true ), 0, 24 ), substr( $raw, 8 ) ) ) {
+			return null;
+		}
+		$expires = unpack( 'N', substr( $head, 0, 4 ) )[1];
+		return $expires > $now ? $expires : null;
+	}
 }
