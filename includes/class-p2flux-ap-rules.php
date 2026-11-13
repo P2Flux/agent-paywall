@@ -171,4 +171,32 @@ class P2Flux_AP_Rules {
 			&& 0 !== strpos( $prefix, '/oembed/' )
 			&& 0 !== strpos( $prefix, '/wp-site-health/' );
 	}
+
+	/** Words in a preview summary an agent sees before it pays. */
+	const PREVIEW_WORDS = 40;
+
+	/**
+	 * The summary of a paid post shown to agents before they pay: the owner's own excerpt when written,
+	 * else the start of the text - at most PREVIEW_WORDS words and a third of it. Plain text, no shortcodes, at most 400 characters.
+	 *
+	 * @param string $excerpt The post's own excerpt (may be empty).
+	 * @param string $content The post's content.
+	 * @return string
+	 */
+	public static function summary( $excerpt, $content ) {
+		$own  = '' !== trim( (string) $excerpt );
+		$text = $own ? (string) $excerpt : (string) $content;
+		$text = preg_replace( '/\[[^\]]*\]/', ' ', $text );            // Shortcodes.
+		$text = preg_replace( '#<(script|style)[^>]*>.*?</\1>#is', ' ', (string) $text );
+		$text = html_entity_decode( strip_tags( (string) $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
+		if ( ! $own ) {
+			/* Never the whole post: at most a third of its words (so a short post is not given away),
+			 * at most PREVIEW_WORDS, and no summary at all when that would be under five words. */
+			$words = '' === $text ? array() : explode( ' ', $text );
+			$take  = min( self::PREVIEW_WORDS, intdiv( count( $words ), 3 ) );
+			$text  = $take < 5 ? '' : implode( ' ', array_slice( $words, 0, $take ) ) . "\u{2026}";
+		}
+		return mb_strlen( $text ) > 400 ? rtrim( mb_substr( $text, 0, 399 ) ) . "\u{2026}" : $text;
+	}
 }

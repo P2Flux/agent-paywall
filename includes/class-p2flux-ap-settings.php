@@ -31,6 +31,7 @@ class P2Flux_AP_Settings {
 			'api_down'        => 'refuse',
 			'prepaid'         => 'yes',
 			'directory'       => 'yes',
+			'preview'         => 'no',
 		);
 	}
 
@@ -130,6 +131,7 @@ class P2Flux_AP_Settings {
 		$clean['api_down']    = ( isset( $input['api_down'] ) && 'free' === $input['api_down'] ) ? 'free' : 'refuse';
 		$clean['prepaid']     = ( isset( $input['prepaid'] ) && 'yes' === $input['prepaid'] ) ? 'yes' : 'no';
 		$clean['directory']   = ( isset( $input['directory'] ) && 'yes' === $input['directory'] ) ? 'yes' : 'no';
+		$clean['preview']     = ( isset( $input['preview'] ) && 'yes' === $input['preview'] ) ? 'yes' : 'no';
 
 		$price = P2Flux_AP_Rules::normalise_price( isset( $input['default_price'] ) ? sanitize_text_field( (string) $input['default_price'] ) : '' );
 		if ( null === $price ) {
@@ -439,6 +441,14 @@ class P2Flux_AP_Settings {
 							<input type="hidden" name="<?php echo esc_attr( $name ); ?>[directory]" value="no">
 							<label><input type="checkbox" name="<?php echo esc_attr( $name ); ?>[directory]" value="yes" <?php checked( $s['directory'], 'yes' ); ?>> <?php esc_html_e( 'List my site in the P2Flux directory so AI agents can find it (recommended)', 'p2flux-agent-paywall' ); ?></label>
 							<p class="description"><?php esc_html_e( 'Listed: your site name, tagline, address, price, and the titles of your latest paid posts - what anyone can already see. Your site must be public and use https. Untick to be removed.', 'p2flux-agent-paywall' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Preview for agents', 'p2flux-agent-paywall' ); ?></th>
+						<td>
+							<input type="hidden" name="<?php echo esc_attr( $name ); ?>[preview]" value="no">
+							<label><input type="checkbox" name="<?php echo esc_attr( $name ); ?>[preview]" value="yes" <?php checked( $s['preview'], 'yes' ); ?>> <?php esc_html_e( 'Show AI agents the title and a short summary of a paid post before they pay', 'p2flux-agent-paywall' ); ?></label>
+							<p class="description"><?php esc_html_e( 'Agents compare sellers before buying: a title and summary help them choose your post. The summary is the post\'s excerpt if you wrote one, otherwise the start of the text (at most 40 words and never more than a third of the post; very short posts show only the title). It is also shown in the P2Flux directory. The full text stays paid.', 'p2flux-agent-paywall' ); ?></p>
 						</td>
 					</tr>
 					<tr>

@@ -31,6 +31,13 @@ class P2Flux_AP_Gate {
 	private static $paid_post = 0;
 
 	/**
+	 * Post whose payment is being asked for: its preview goes into the 402.
+	 *
+	 * @var int
+	 */
+	private static $charging = 0;
+
+	/**
 	 * Cached answer of is_agent() for this request.
 	 *
 	 * @var bool|null
@@ -96,6 +103,22 @@ class P2Flux_AP_Gate {
 	public static function access_tokens() {
 		$header = isset( $_SERVER['HTTP_P2FLUX_ACCESS_TOKEN'] ) ? wp_unslash( $_SERVER['HTTP_P2FLUX_ACCESS_TOKEN'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- validated character by character in access_tokens().
 		return P2Flux_AP_Rules::access_tokens( $header );
+	}
+
+	/**
+	 * What an agent may see of a paid post before paying - title and summary - when the owner chose so.
+	 *
+	 * @param WP_Post|null $post Post.
+	 * @return array{title: string, summary: string}|null
+	 */
+	public static function preview_of( $post ) {
+		if ( ! $post instanceof WP_Post || 'yes' !== P2Flux_AP_Settings::get()['preview'] ) {
+			return null;
+		}
+		return array(
+			'title'   => wp_strip_all_tags( get_the_title( $post ) ),
+			'summary' => P2Flux_AP_Rules::summary( $post->post_excerpt, $post->post_content ),
+		);
 	}
 
 	/**
@@ -264,12 +287,14 @@ class P2Flux_AP_Gate {
 		if ( null === $price ) {
 			return $content;
 		}
-		return sprintf(
+		$preview = self::preview_of( $post );
+		$notice  = sprintf(
 			/* translators: 1: price, 2: URL */
 			esc_html__( 'Paid content: %1$s USDC per request for AI agents. Request %2$s with an x402 client to read it.', 'p2flux-agent-paywall' ),
 			esc_html( $price ),
 			esc_url( get_permalink( $post ) )
 		);
+		return ( null !== $preview && '' !== $preview['summary'] ) ? esc_html( $preview['summary'] ) . ' ' . $notice : $notice;
 	}
 
 	/**
@@ -282,7 +307,8 @@ class P2Flux_AP_Gate {
 	 * @return array{ok: bool, status?: int, headers?: array, body?: array}
 	 */
 	public static function charge( $price, $url, $post_id, $mime_type ) {
-		$settings = P2Flux_AP_Settings::get();
+		self::$charging = (int) $post_id;
+		$settings       = P2Flux_AP_Settings::get();
 		$header   = self::payment_header();
 		if ( null === $header ) {
 			return self::required( $settings, $price, $url, $mime_type, null );
@@ -456,6 +482,15 @@ class P2Flux_AP_Gate {
 		$filtered = apply_filters( 'p2flux_ap_requirement', $required, $price, $url );
 		if ( is_array( $filtered ) && isset( $filtered['resource'] ) && is_array( $filtered['resource'] ) ) {
 			$required['resource'] = array_map( 'strval', array_intersect_key( $filtered['resource'], $required['resource'] ) ) + $required['resource'];
+		}
+		/* The owner's preview: the title says what the payment buys, the summary helps the agent choose.
+		 * Set after the filter - a membership plugin's description wins over the title. */
+		$preview = self::$charging ? self::preview_of( get_post( self::$charging ) ) : null;
+		if ( null !== $preview ) {
+			if ( get_bloginfo( 'name' ) === $required['resource']['description'] && '' !== $preview['title'] ) {
+				$required['resource']['description'] = $preview['title'];
+			}
+			$required['preview'] = $preview;
 		}
 		if ( null !== $error ) {
 			$required = array(

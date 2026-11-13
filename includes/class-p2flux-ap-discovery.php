@@ -64,11 +64,16 @@ class P2Flux_AP_Discovery {
 			if ( null === $price ) {
 				continue;
 			}
-			$out[] = array(
+			$sample  = array(
 				'title' => wp_strip_all_tags( get_the_title( $post ) ),
 				'url'   => get_permalink( $post ),
 				'price' => $price,
 			);
+			$preview = P2Flux_AP_Gate::preview_of( $post );
+			if ( null !== $preview && '' !== $preview['summary'] ) {
+				$sample['summary'] = $preview['summary'];
+			}
+			$out[] = $sample;
 			if ( count( $out ) >= 10 ) {
 				break;
 			}

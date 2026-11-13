@@ -267,6 +267,40 @@ await check('directory: unticked, the document says so and lists no posts - P2Fl
   assert.ok(JSON.parse(wp('option', 'get', 'p2flux_ap_fake_refreshes', '--format=json')).length >= 1, 'P2Flux is told to re-read')
   setSettings()
 })
+await check('preview (owner opts in): the 402, lists and the directory show the title and summary, never the paid text', async () => {
+  const id = wp('post', 'create', '--post_type=post', '--post_title=Preview post', '--post_content=<p>[gallery] PREVIEW-BODY ' + 'word '.repeat(60) + 'PREVIEW-TAIL-SECRET</p>', '--post_excerpt=', '--post_status=publish', '--porcelain')
+  const withExcerpt = wp('post', 'create', '--post_type=post', '--post_title=Teaser post', '--post_content=TEASER-SECRET', '--post_excerpt=What this post is about.', '--post_status=publish', '--porcelain')
+  const url = wp('post', 'url', id)
+  try {
+    // Off (the default): nothing beyond the price.
+    let r = await get(rel(url))
+    assert.equal(r.status, 402)
+    assert.equal(decode(r.headers.get('payment-required')).preview, undefined)
+    assert.doesNotMatch(r.text, /PREVIEW-BODY/)
+    setSettings({ preview: 'yes' })
+    r = await get(rel(url))
+    assert.equal(r.status, 402)
+    const req = decode(r.headers.get('payment-required'))
+    assert.equal(req.preview.title, 'Preview post')
+    assert.equal(req.resource.description, 'Preview post')
+    assert.match(req.preview.summary, /^PREVIEW-BODY word/)
+    assert.doesNotMatch(r.text, /PREVIEW-TAIL-SECRET|gallery/)
+    assert.equal(JSON.parse(r.text).preview.title, 'Preview post')
+    r = await get(rel(wp('post', 'url', withExcerpt)))
+    assert.equal(decode(r.headers.get('payment-required')).preview.summary, 'What this post is about.')
+    const feed = (await get('/feed/')).text
+    assert.match(feed, /What this post is about\./)
+    assert.doesNotMatch(feed, /TEASER-SECRET|PREVIEW-TAIL-SECRET|POST-SECRET/, 'a short post without an excerpt is not given away')
+    const d = JSON.parse((await get('/.well-known/x402', { ua: CHROME })).text)
+    assert.ok(d.samples.some((x) => x.summary === 'What this post is about.'), JSON.stringify(d.samples))
+    assert.doesNotMatch(JSON.stringify(d), /TEASER-SECRET|PREVIEW-TAIL-SECRET/)
+    // A person still reads everything, untouched.
+    assert.match((await get(rel(url), { ua: CHROME })).text, /PREVIEW-TAIL-SECRET/)
+  } finally {
+    setSettings()
+    wp('post', 'delete', id, withExcerpt, '--force')
+  }
+})
 await check('/.well-known/x402 says what is paid and for how much', async () => {
   const r = await get('/.well-known/x402', { ua: CHROME })
   assert.equal(r.status, 200)
