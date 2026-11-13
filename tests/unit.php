@@ -268,6 +268,10 @@ check( 'a short post is never given away: no summary', '' === P2Flux_AP_Rules::s
 check( 'a mid-size post: a third of it at most', "a b c d e f\u{2026}" === P2Flux_AP_Rules::summary( '', 'a b c d e f g h i j k l m n o p q r' ) );
 check( 'own excerpt: entities decoded, kept whole', 'Only this &.' === P2Flux_AP_Rules::summary( 'Only   this &amp;.', 'x' ) );
 check( 'never longer than 400 characters', mb_strlen( P2Flux_AP_Rules::summary( str_repeat( 'x', 900 ), '' ) ) <= 400 );
+check( 'unknown shortcode: its enclosed text never shows', false === strpos( P2Flux_AP_Rules::summary( '', '[members_only]SECRET-KEY-123[/members_only] ' . $long ), 'SECRET' ) );
+$cjk = str_repeat( '日本語の文章です', 40 );
+$sum = P2Flux_AP_Rules::summary( '', $cjk );
+check( 'text without spaces: a third at most, in characters', '' !== $sum && mb_strlen( $sum ) <= 121 && mb_strlen( $sum ) - 1 <= intdiv( mb_strlen( $cjk ), 3 ), (string) mb_strlen( $sum ) );
 check( 'off by default', 'no' === P2Flux_AP_Settings::defaults()['preview'] );
 
 // The few WordPress functions P2Flux_AP_Cache::sync() and purge() touch, recorded.

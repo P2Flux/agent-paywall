@@ -448,7 +448,7 @@ class P2Flux_AP_Settings {
 						<td>
 							<input type="hidden" name="<?php echo esc_attr( $name ); ?>[preview]" value="no">
 							<label><input type="checkbox" name="<?php echo esc_attr( $name ); ?>[preview]" value="yes" <?php checked( $s['preview'], 'yes' ); ?>> <?php esc_html_e( 'Show AI agents the title and a short summary of a paid post before they pay', 'p2flux-agent-paywall' ); ?></label>
-							<p class="description"><?php esc_html_e( 'Agents compare sellers before buying: a title and summary help them choose your post. The summary is the post\'s excerpt if you wrote one, otherwise the start of the text (at most 40 words and never more than a third of the post; very short posts show only the title). It is also shown in the P2Flux directory. The full text stays paid.', 'p2flux-agent-paywall' ); ?></p>
+							<p class="description"><?php esc_html_e( 'Agents compare sellers before buying: a title and summary help them choose your post. The summary is the post\'s excerpt if you wrote one, otherwise the start of the text (at most 40 words and never more than a third of the post; very short posts show only the title). It is also shown in the P2Flux directory. The full text stays paid. If a membership plugin hides posts from visitors, write an excerpt for them: the automatic summary is taken from the post\'s text.', 'p2flux-agent-paywall' ); ?></p>
 						</td>
 					</tr>
 					<tr>

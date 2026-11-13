@@ -31,13 +31,6 @@ class P2Flux_AP_Gate {
 	private static $paid_post = 0;
 
 	/**
-	 * Post whose payment is being asked for: its preview goes into the 402.
-	 *
-	 * @var int
-	 */
-	private static $charging = 0;
-
-	/**
 	 * Cached answer of is_agent() for this request.
 	 *
 	 * @var bool|null
@@ -53,7 +46,7 @@ class P2Flux_AP_Gate {
 		add_action( 'template_redirect', array( __CLASS__, 'on_page' ), 0 );
 		add_filter( 'rest_pre_dispatch', array( __CLASS__, 'on_rest' ), 10, 3 );
 		foreach ( array( 'the_content', 'the_content_feed', 'the_excerpt', 'the_excerpt_rss', 'the_excerpt_embed', 'get_the_excerpt' ) as $hook ) {
-			add_filter( $hook, array( __CLASS__, 'hide_paid' ), 999 );
+			add_filter( $hook, array( __CLASS__, 'hide_paid' ), 999, 2 );
 		}
 	}
 
@@ -112,12 +105,15 @@ class P2Flux_AP_Gate {
 	 * @return array{title: string, summary: string}|null
 	 */
 	public static function preview_of( $post ) {
-		if ( ! $post instanceof WP_Post || 'yes' !== P2Flux_AP_Settings::get()['preview'] ) {
+		if ( ! $post instanceof WP_Post || 'attachment' === $post->post_type || 'yes' !== P2Flux_AP_Settings::get()['preview'] ) {
 			return null;
 		}
+		$title = html_entity_decode( wp_strip_all_tags( get_the_title( $post ) ), ENT_QUOTES, 'UTF-8' );
+		// Registered shortcodes go with what they enclose (members-only text inside one stays hidden), blocks' markup too.
+		$text = excerpt_remove_blocks( strip_shortcodes( (string) $post->post_content ) );
 		return array(
-			'title'   => wp_strip_all_tags( get_the_title( $post ) ),
-			'summary' => P2Flux_AP_Rules::summary( $post->post_excerpt, $post->post_content ),
+			'title'   => mb_strlen( $title ) > 120 ? rtrim( mb_substr( $title, 0, 119 ) ) . "\u{2026}" : $title,
+			'summary' => P2Flux_AP_Rules::summary( strip_shortcodes( (string) $post->post_excerpt ), $text ),
 		);
 	}
 
@@ -275,11 +271,12 @@ class P2Flux_AP_Gate {
 	 * @param string $content Content.
 	 * @return string
 	 */
-	public static function hide_paid( $content ) {
+	public static function hide_paid( $content, $post = null ) {
 		if ( ! self::is_agent() ) {
 			return $content;
 		}
-		$post = get_post();
+		// get_the_excerpt passes the post it is for; the other hooks are about the loop's current post.
+		$post = $post instanceof WP_Post ? $post : get_post();
 		if ( ! $post || $post->ID === self::$paid_post ) {
 			return $content;
 		}
@@ -304,28 +301,28 @@ class P2Flux_AP_Gate {
 	 * @param string $url       Resource URL.
 	 * @param int    $post_id   Post, 0 for a route.
 	 * @param string $mime_type What the resource is.
+	 * @param int    $post_id   Post, 0 for a route.
 	 * @return array{ok: bool, status?: int, headers?: array, body?: array}
 	 */
 	public static function charge( $price, $url, $post_id, $mime_type ) {
-		self::$charging = (int) $post_id;
-		$settings       = P2Flux_AP_Settings::get();
+		$settings = P2Flux_AP_Settings::get();
 		$header   = self::payment_header();
 		if ( null === $header ) {
-			return self::required( $settings, $price, $url, $mime_type, null );
+			return self::required( $settings, $price, $url, $mime_type, $post_id, null );
 		}
 		if ( false === $header ) {
-			return self::required( $settings, $price, $url, $mime_type, 'invalid_payload' );
+			return self::required( $settings, $price, $url, $mime_type, $post_id, 'invalid_payload' );
 		}
 
 		// Used here before: refused without asking P2Flux. P2Flux would refuse it too - a payment settles once.
 		$key = 'p2flux_ap_used_' . hash( 'sha256', $header );
 		if ( false !== get_transient( $key ) ) {
-			return self::required( $settings, $price, $url, $mime_type, 'invalid_transaction_state' );
+			return self::required( $settings, $price, $url, $mime_type, $post_id, 'invalid_transaction_state' );
 		}
 		/* Every header costs a call to P2Flux, and P2Flux limits those per site. A flood of junk headers
 		 * from one address must not use the site's allowance up for everyone: it is answered 402 here. */
 		if ( self::redeems_exhausted() ) {
-			return self::required( $settings, $price, $url, $mime_type, 'rate_limited' );
+			return self::required( $settings, $price, $url, $mime_type, $post_id, 'rate_limited' );
 		}
 
 		$answer = P2Flux_AP_Client::redeem( $settings['wallet'], $price, $header, $url, $settings['environment'] );
@@ -335,7 +332,7 @@ class P2Flux_AP_Gate {
 			 * and never a 503 for every honest agent because one address sent junk. */
 			if ( 'p2flux_ap_refused' === $answer->get_error_code() ) {
 				$status = (int) ( ( (array) $answer->get_error_data() )['status'] ?? 0 );
-				return self::required( $settings, $price, $url, $mime_type, 429 === $status ? 'rate_limited' : 'payment_refused' );
+				return self::required( $settings, $price, $url, $mime_type, $post_id, 429 === $status ? 'rate_limited' : 'payment_refused' );
 			}
 			return self::unavailable( $settings );
 		}
@@ -412,7 +409,7 @@ class P2Flux_AP_Gate {
 		if ( ! empty( $answer['payment_required'] ) && is_string( $answer['payment_required'] ) ) {
 			return self::forwarded( $answer['payment_required'], $reason );
 		}
-		return self::required( $settings, $price, $url, $mime_type, $reason );
+		return self::required( $settings, $price, $url, $mime_type, $post_id, $reason );
 	}
 
 	/**
@@ -452,7 +449,7 @@ class P2Flux_AP_Gate {
 	 * @param string|null $error     Why an earlier payment was not accepted.
 	 * @return array
 	 */
-	private static function required( array $settings, $price, $url, $mime_type, $error ) {
+	private static function required( array $settings, $price, $url, $mime_type, $post_id, $error ) {
 		$accepts = P2Flux_AP_Client::challenge( $settings['wallet'], $price, $settings['environment'] );
 		if ( is_wp_error( $accepts ) ) {
 			return self::unavailable( $settings );
@@ -485,12 +482,9 @@ class P2Flux_AP_Gate {
 		}
 		/* The owner's preview: the title says what the payment buys, the summary helps the agent choose.
 		 * Set after the filter - a membership plugin's description wins over the title. */
-		$preview = self::$charging ? self::preview_of( get_post( self::$charging ) ) : null;
-		if ( null !== $preview ) {
-			if ( get_bloginfo( 'name' ) === $required['resource']['description'] && '' !== $preview['title'] ) {
-				$required['resource']['description'] = $preview['title'];
-			}
-			$required['preview'] = $preview;
+		$preview = $post_id ? self::preview_of( get_post( (int) $post_id ) ) : null;
+		if ( null !== $preview && get_bloginfo( 'name' ) === $required['resource']['description'] && '' !== $preview['title'] ) {
+			$required['resource']['description'] = $preview['title'];
 		}
 		if ( null !== $error ) {
 			$required = array(
@@ -502,7 +496,8 @@ class P2Flux_AP_Gate {
 			'ok'      => false,
 			'status'  => 402,
 			'headers' => array( 'PAYMENT-REQUIRED' => base64_encode( wp_json_encode( $required ) ) ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- the x402 header format.
-			'body'    => $required,
+			// The summary goes in the body only: the header stays small for every proxy (a long one fails as 502).
+			'body'    => null !== $preview ? $required + array( 'preview' => $preview ) : $required,
 		);
 	}
 

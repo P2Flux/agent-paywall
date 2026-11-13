@@ -186,7 +186,9 @@ class P2Flux_AP_Rules {
 	public static function summary( $excerpt, $content ) {
 		$own  = '' !== trim( (string) $excerpt );
 		$text = $own ? (string) $excerpt : (string) $content;
-		$text = preg_replace( '/\[[^\]]*\]/', ' ', $text );            // Shortcodes.
+		// Shortcodes WordPress no longer knows (their plugin is off): enclosed text goes with them, then lone tags.
+		$text = preg_replace( '#\[([a-zA-Z][\w-]*)[^\]]*\].*?\[/\1\]#s', ' ', $text );
+		$text = preg_replace( '/\[[^\]]*\]/', ' ', (string) $text );
 		$text = preg_replace( '#<(script|style)[^>]*>.*?</\1>#is', ' ', (string) $text );
 		$text = html_entity_decode( strip_tags( (string) $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		$text = trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
@@ -194,8 +196,13 @@ class P2Flux_AP_Rules {
 			/* Never the whole post: at most a third of its words (so a short post is not given away),
 			 * at most PREVIEW_WORDS, and no summary at all when that would be under five words. */
 			$words = '' === $text ? array() : explode( ' ', $text );
-			$take  = min( self::PREVIEW_WORDS, intdiv( count( $words ), 3 ) );
-			$text  = $take < 5 ? '' : implode( ' ', array_slice( $words, 0, $take ) ) . "\u{2026}";
+			if ( count( $words ) < 3 && mb_strlen( $text ) > 30 ) {
+				// Written without spaces (Chinese, Japanese, Thai): the same rule in characters, ~3 per word.
+				$take = min( 3 * self::PREVIEW_WORDS, intdiv( mb_strlen( $text ), 3 ) );
+				return rtrim( mb_substr( $text, 0, $take ) ) . "\u{2026}";
+			}
+			$take = min( self::PREVIEW_WORDS, intdiv( count( $words ), 3 ) );
+			$text = $take < 5 ? '' : implode( ' ', array_slice( $words, 0, $take ) ) . "\u{2026}";
 		}
 		return mb_strlen( $text ) > 400 ? rtrim( mb_substr( $text, 0, 399 ) ) . "\u{2026}" : $text;
 	}
