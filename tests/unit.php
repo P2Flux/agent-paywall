@@ -261,7 +261,7 @@ check( 'the good one survives junk around it', array( $t2 ) === P2Flux_AP_Rules:
 echo "page caches\n";
 echo "preview summary\n";
 $long = str_repeat( 'word ', 150 );
-check( 'own excerpt is used as written', 'A short <b>teaser</b>.' !== P2Flux_AP_Rules::summary( 'A short <b>teaser</b>.', $long ) && 'A short teaser.' === P2Flux_AP_Rules::summary( 'A short <b>teaser</b>.', $long ) );
+check( 'own excerpt is used as written', 'A short teaser.' === P2Flux_AP_Rules::summary( 'A short <b>teaser</b>.', $long ) );
 $auto = P2Flux_AP_Rules::summary( '', '<p>[gallery ids="1"]Intro</p><script>x()</script> ' . $long );
 check( 'no excerpt: first 40 words, shortcodes and scripts gone', 0 === strpos( $auto, 'Intro word' ) && 40 === count( explode( ' ', rtrim( $auto, "\u{2026}" ) ) ) && false === strpos( $auto, 'x()' ) && false === strpos( $auto, 'gallery' ), $auto );
 check( 'a short post is never given away: no summary', '' === P2Flux_AP_Rules::summary( '', 'Only   this &amp; that, a short post of twelve words in total here.' ) );
