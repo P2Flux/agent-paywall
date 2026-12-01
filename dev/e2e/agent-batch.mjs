@@ -90,10 +90,16 @@ check(`1  ${PAGES} pages prepaid: only deposits (>= $1 each), no transaction per
   const owed = BigInt(PAGES) * 50_000n
   const deadline = Date.now() + 20 * 60_000
   let payout = null
+  // Public RPCs allow 200 blocks per log query, and Base makes a block every 0.2 s: read in pieces.
+  let from = startBlock
   while (Date.now() < deadline && !payout) {
     await sleep(30_000)
-    const logs = await chain.getLogs({ address: VAULTS, event: flushed[0], args: { recipient: SELLER }, fromBlock: startBlock })
-    if (logs.length) payout = logs.at(-1).args
+    const latest = await chain.getBlockNumber()
+    for (let b = from; b <= latest && !payout; b += 200n) {
+      const logs = await chain.getLogs({ address: VAULTS, event: flushed[0], args: { recipient: SELLER }, fromBlock: b, toBlock: b + 199n > latest ? latest : b + 199n })
+      if (logs.length) payout = logs.at(-1).args
+    }
+    from = latest + 1n
   }
   const total = payout ? payout.net + payout.fee : 0n
   check('4  worker payout: seller 97%, P2Flux 3% of everything in the vault, at least what was owed',
