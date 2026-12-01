@@ -566,9 +566,16 @@ class P2Flux_AP_Gate {
 	private static function pass_key() {
 		$key = get_option( P2Flux_AP_Settings::PASS_KEY_OPTION );
 		if ( ! is_string( $key ) || strlen( $key ) < 64 ) {
-			// add_option never overwrites: of two first requests at once, both use the key that was stored.
-			add_option( P2Flux_AP_Settings::PASS_KEY_OPTION, bin2hex( random_bytes( 32 ) ), '', false );
-			$key = (string) get_option( P2Flux_AP_Settings::PASS_KEY_OPTION );
+			/* Of two first requests at once, the key stored first wins and both use it: add_option would
+			 * overwrite (ON DUPLICATE KEY UPDATE), so INSERT IGNORE, then read what the database holds. */
+			global $wpdb;
+			$name = P2Flux_AP_Settings::PASS_KEY_OPTION;
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->query( $wpdb->prepare( 'INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, %s)', $wpdb->options, $name, bin2hex( random_bytes( 32 ) ), 'off' ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$key = (string) $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, $name ) );
+			wp_cache_delete( $name, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
 		}
 		return $key;
 	}

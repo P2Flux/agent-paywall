@@ -659,6 +659,13 @@ await check('site pass: the owner can end every pass sold so far; new ones work'
     setSettings()
   }
 })
+await check('site pass: two first requests at once agree on one key (the one stored first wins)', async () => {
+  // Request B stored its key between request A's look-up (cached: none) and A's write.
+  const out = wp('eval', `delete_option( 'p2flux_ap_pass_key' ); get_option( 'p2flux_ap_pass_key' );
+    global $wpdb; $wpdb->insert( $wpdb->options, array( 'option_name' => 'p2flux_ap_pass_key', 'option_value' => str_repeat( 'b', 64 ), 'autoload' => 'off' ) );
+    $m = new ReflectionMethod( 'P2Flux_AP_Gate', 'pass_key' ); echo $m->invoke( null ), ' ', $wpdb->get_var( "SELECT option_value FROM {$wpdb->options} WHERE option_name = 'p2flux_ap_pass_key'" );`)
+  assert.equal(out, `${'b'.repeat(64)} ${'b'.repeat(64)}`)
+})
 await check('uninstall removes settings, prices, log and cache; payments stay on chain', async () => {
   wp('eval', `define( 'WP_UNINSTALL_PLUGIN', true ); include WP_PLUGIN_DIR . '/p2flux-agent-paywall/uninstall.php';`)
   assert.equal(wp('db', 'query', "SHOW TABLES LIKE 'wp_p2flux_ap_payments'", '--skip-column-names'), '')
