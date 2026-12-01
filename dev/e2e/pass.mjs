@@ -12,7 +12,7 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { baseSepolia } from 'viem/chains'
 
 const SITE = process.env.WP_URL || 'http://localhost:8082'
-const PATH = `${process.env.HOME}/projects/p2flux_wp_paywall`
+const PATH = process.env.WP_PATH || `${process.env.HOME}/projects/p2flux_wp_paywall`
 const SELLER = process.env.SELLER_WALLET
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e'
 const RELAYER = '0xC6bec1306F4FA2a81e41945f739829DAfD5908EC'
