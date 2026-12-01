@@ -98,15 +98,15 @@ let token = null
   check('4  no token or a changed token: 402, no paid text', a.status === 402 && c.status === 402 && !ts.join().includes('PASS-SECRET'), `HTTP ${a.status}+${c.status}`)
 }
 
-// 5. The pass payment sent again is refused and sends nothing.
+// 5. The pass payment sent again (the agent lost the answer): the same pass back, nothing sent on chain.
 {
   const n0 = await relayerNonce()
   const r = await raw(SITE + '/.well-known/x402/pass', { 'payment-signature': lastSent })
   await r.text()
   await sleep(3000)
   const n1 = await relayerNonce()
-  check('5  the same pass payment again: refused, no new token, no transaction',
-    r.status === 402 && !r.headers.get('p2flux-access-token') && n0 === n1, `HTTP ${r.status} relayer txs=${n1 - n0}`)
+  check('5  the same pass payment again: the same token, no transaction',
+    r.status === 200 && r.headers.get('p2flux-access-token') === token && n0 === n1, `HTTP ${r.status} relayer txs=${n1 - n0}`)
 }
 
 for (const p of posts) wp('post', 'delete', p.id, '--force')
