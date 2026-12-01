@@ -244,6 +244,10 @@ class P2Flux_AP_Gate {
 			return $result;
 		}
 		$route = $request->get_route();
+		if ( self::has_pass() ) {
+			// What a pass opens is paid content: never cached for agents without one.
+			P2Flux_AP_Cache::no_store();
+		}
 		$price = self::has_pass() ? null : P2Flux_AP_Rules::price_for_route( P2Flux_AP_Settings::get(), $route );
 		$post  = null;
 		if ( null === $price && 'GET' === $request->get_method() && self::is_agent() && preg_match( '#^/wp/v2/([a-z0-9_-]+)/(\d+)$#', $route, $m ) ) {
@@ -308,8 +312,8 @@ class P2Flux_AP_Gate {
 	 * @param string $url       Resource URL.
 	 * @param int    $post_id   Post, 0 for a route.
 	 * @param string $mime_type What the resource is.
-	 * @param int    $post_id   Post, 0 for a route.
-	 * @return array{ok: bool, status?: int, headers?: array, body?: array}
+	 * @return array{ok: bool, paid?: bool, status?: int, headers?: array, body?: array} paid: settled now (not
+	 *                                                                                    served free during an outage).
 	 */
 	public static function charge( $price, $url, $post_id, $mime_type ) {
 		$settings = P2Flux_AP_Settings::get();
@@ -397,7 +401,10 @@ class P2Flux_AP_Gate {
 					'agent'   => (string) $agent,
 				)
 			);
-			return array( 'ok' => true );
+			return array(
+				'ok'   => true,
+				'paid' => true,
+			);
 		}
 		// The agent took its unused prepaid balance back: the receipt, no content.
 		if ( ! empty( $answer['refunded'] ) && ! empty( $answer['payment_response'] ) && is_string( $answer['payment_response'] ) ) {
@@ -493,6 +500,11 @@ class P2Flux_AP_Gate {
 		if ( null !== $preview && get_bloginfo( 'name' ) === $required['resource']['description'] && '' !== $preview['title'] ) {
 			$required['resource']['description'] = $preview['title'];
 		}
+		// The pass is offered where it opens something: posts and routes, not paid files or the pass itself.
+		$pass = self::pass_offer();
+		if ( null !== $pass && ( $url === $pass['url'] || 'attachment' === get_post_type( (int) $post_id ) ) ) {
+			$pass = null;
+		}
 		if ( null !== $error ) {
 			$required = array(
 				'x402Version' => 2,
@@ -504,7 +516,7 @@ class P2Flux_AP_Gate {
 			'status'  => 402,
 			'headers' => array( 'PAYMENT-REQUIRED' => base64_encode( wp_json_encode( $required ) ) ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- the x402 header format.
 			// The summary goes in the body only: the header stays small for every proxy (a long one fails as 502).
-			'body'    => $required + ( null !== $preview ? array( 'preview' => $preview ) : array() ) + ( $post_id && null !== self::pass_offer() ? array( 'pass' => self::pass_offer() ) : array() ),
+			'body'    => $required + ( null !== $preview ? array( 'preview' => $preview ) : array() ) + ( null !== $pass ? array( 'pass' => $pass ) : array() ),
 		);
 	}
 
@@ -545,9 +557,20 @@ class P2Flux_AP_Gate {
 		);
 	}
 
-	/** The key site passes are signed with: this site's own secret. */
+	/**
+	 * The key site passes are signed with: a random key of its own, made on first use, so a change of
+	 * the WordPress salts does not end passes, and the owner can end them without logging anyone out.
+	 *
+	 * @return string
+	 */
 	private static function pass_key() {
-		return wp_salt( 'auth' ) . '|p2flux-site-pass';
+		$key = get_option( P2Flux_AP_Settings::PASS_KEY_OPTION );
+		if ( ! is_string( $key ) || strlen( $key ) < 64 ) {
+			// add_option never overwrites: of two first requests at once, both use the key that was stored.
+			add_option( P2Flux_AP_Settings::PASS_KEY_OPTION, bin2hex( random_bytes( 32 ) ), '', false );
+			$key = (string) get_option( P2Flux_AP_Settings::PASS_KEY_OPTION );
+		}
+		return $key;
 	}
 
 	/**
@@ -596,13 +619,29 @@ class P2Flux_AP_Gate {
 		if ( null === $offer ) {
 			self::send( array( 'status' => 404, 'headers' => array(), 'body' => array( 'error' => 'no_site_pass' ) ) );
 		}
-		$decision = self::charge( $offer['price'], $offer['url'], 0, 'application/json' );
-		if ( true !== $decision['ok'] ) {
-			self::send( $decision );
+		/* The same payment again: the agent lost the answer (a dropped connection, a timeout). It paid,
+		 * so it gets the pass it bought again - not a 402 for a payment that already settled. */
+		$header = self::payment_header();
+		$sold   = is_string( $header ) ? 'p2flux_ap_pass_' . hash( 'sha256', $header ) : '';
+		$pass   = '' !== $sold ? get_transient( $sold ) : false;
+		if ( ! is_array( $pass ) || ! isset( $pass['token'], $pass['expires'] ) ) {
+			$decision = self::charge( $offer['price'], $offer['url'], 0, 'application/json' );
+			if ( true !== $decision['ok'] ) {
+				self::send( $decision );
+			}
+			// A pass is sold only for a payment that settled: never given away while P2Flux is down.
+			if ( empty( $decision['paid'] ) ) {
+				self::send( self::unavailable( array( 'api_down' => 'refuse' ) ) );
+			}
+			$expires = time() + DAY_IN_SECONDS * $offer['days'];
+			$pass    = array(
+				'token'   => P2Flux_AP_Rules::pass_token( $expires, self::pass_key(), random_bytes( 4 ) ),
+				'expires' => $expires,
+			);
+			set_transient( $sold, $pass, DAY_IN_SECONDS );
 		}
-		$expires = time() + DAY_IN_SECONDS * $offer['days'];
-		$token   = P2Flux_AP_Rules::pass_token( $expires, self::pass_key(), random_bytes( 4 ) );
-		$until   = gmdate( 'Y-m-d\TH:i:s\Z', $expires );
+		$token = (string) $pass['token'];
+		$until = gmdate( 'Y-m-d\TH:i:s\Z', (int) $pass['expires'] );
 		header( 'P2Flux-Access-Token: ' . $token );
 		header( 'P2Flux-Access-Expires: ' . $until );
 		status_header( 200 );

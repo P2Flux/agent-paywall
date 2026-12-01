@@ -12,6 +12,9 @@ defined( 'ABSPATH' ) || exit;
  */
 class P2Flux_AP_Settings {
 
+	/** Option holding the key site passes are signed with (P2Flux_AP_Gate). Deleting it ends every pass sold. */
+	const PASS_KEY_OPTION = 'p2flux_ap_pass_key';
+
 	const OPTION = 'p2flux_ap_settings';
 	const PAGE   = 'p2flux-agent-paywall';
 
@@ -152,6 +155,10 @@ class P2Flux_AP_Settings {
 		}
 		$days               = isset( $input['pass_days'] ) ? (int) $input['pass_days'] : 30;
 		$clean['pass_days'] = max( 1, min( 365, $days ) );
+		// A new key: every pass sold so far stops working (passes are not stored, so this is the only way).
+		if ( isset( $input['end_passes'] ) && 'yes' === $input['end_passes'] ) {
+			delete_option( self::PASS_KEY_OPTION );
+		}
 
 		$types                    = get_post_types( array( 'public' => true ) );
 		$clean['paid_post_types'] = array_values( array_intersect( array_map( 'sanitize_key', (array) ( $input['paid_post_types'] ?? array() ) ), array_diff( $types, array( 'attachment' ) ) ) );
@@ -419,6 +426,8 @@ class P2Flux_AP_Settings {
 							<?php esc_html_e( 'for', 'p2flux-agent-paywall' ); ?>
 							<input class="small-text" type="number" min="1" max="365" name="<?php echo esc_attr( $name ); ?>[pass_days]" value="<?php echo esc_attr( (string) $s['pass_days'] ); ?>"> <?php esc_html_e( 'days', 'p2flux-agent-paywall' ); ?>
 							<p class="description"><?php esc_html_e( 'Optional. One payment for unlimited reading of all paid posts and routes for that many days - agents that read a lot choose it. Empty: not offered. Paid files keep their own price.', 'p2flux-agent-paywall' ); ?></p>
+							<p class="description"><?php esc_html_e( 'A pass opens every paid post and route, also those with a higher price or priced by a membership plugin. Whoever holds its token can use it. Emptying the price stops new sales only; passes already sold work until they end.', 'p2flux-agent-paywall' ); ?></p>
+							<label><input type="checkbox" name="<?php echo esc_attr( $name ); ?>[end_passes]" value="yes"> <?php esc_html_e( 'End every pass sold so far, now (buyers are not refunded)', 'p2flux-agent-paywall' ); ?></label>
 						</td>
 					</tr>
 					<tr>

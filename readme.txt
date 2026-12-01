@@ -4,7 +4,7 @@ Tags: ai, paywall, x402, usdc, crypto
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.2
+Stable tag: 0.7.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -67,7 +67,13 @@ Any wallet that can receive USDC on the Base network - for example Coinbase Wall
 
 An agent can pay once into a prepaid balance and then read many pages from it, each with a signature instead of a transaction. Each page is still paid at its price, from that balance. Each payment opens one page once: the same payment sent again - by the same agent or by anyone it was passed to - is refused, as the x402 standard requires. Prepaid can be switched off in the settings; then every page is paid on its own.
 
+You can also offer a site pass (optional, in the settings): one payment for every paid post and route for a number of days you choose. The agent gets a token and sends it with later requests; the P2Flux MCP server does this on its own. Paid files keep their own price. The pass opens every paid post and route, also those with a higher price or priced by a membership plugin, and whoever holds the token can use it. Emptying the pass price stops new sales; "End every pass sold so far" stops the passes already sold (buyers are not refunded).
+
 A membership plugin can sell access for a period instead (for example a subscription): it uses the hooks below to price the page, answers the payment with an access token, and lets later requests that carry the token through. Tipster Script does this for its predictions.
+
+= Can an agent see what a page is about before it pays? =
+
+If you switch on "Preview for agents" in the settings, the answer to an agent that has not paid carries the title and a short summary: your excerpt, or else the start of the post (at most 40 words and a third of the post). The paid text itself is never shown. Off by default: a summary may tell more than you want for short posts.
 
 = For plugin developers: hooks =
 
@@ -81,7 +87,7 @@ Single pages answered to agents are never cached, so a page opened by a token is
 
 = What happens if P2Flux is down? =
 
-You choose: agents are asked to come back later (default), or they read for free until it is back. Your visitors are never affected.
+You choose: agents are asked to come back later (default), or they read for free until it is back. A site pass is never given for free: it is sold only for a payment that went through. Your visitors are never affected.
 
 = I use a page cache or a CDN. =
 
@@ -125,6 +131,10 @@ Nothing about your visitors is sent. P2Flux terms: https://p2flux.com/terms.html
 5. What an AI agent gets: 402 Payment Required with the price.
 
 == Changelog ==
+
+= 0.7.0 =
+* New: site pass (optional). One payment for every paid post and route for the days you choose; the agent gets a token (P2Flux-Access-Token) and sends it back. An agent that lost the answer sends the same payment again and gets the same pass. Never sold for free while P2Flux is down. Settings: "End every pass sold so far".
+* New: preview (optional, off by default). Agents that have not paid see the title and a short summary, never the paid text.
 
 = 0.6.2 =
 * Fixed: a full-page cache (LiteSpeed Cache and others) could serve a paid page to AI agents for free, from a copy stored when a person visited. On LiteSpeed the plugin now adds a marked rule to .htaccess so AI agents and requests with a payment skip the cache, tells WP Rocket the same, and empties the cache when the rules change. Answers to agents are marked not cacheable for LiteSpeed too.

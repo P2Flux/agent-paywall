@@ -11,6 +11,7 @@ global $wpdb;
 
 delete_option( 'p2flux_ap_settings' );
 delete_option( 'p2flux_ap_db_version' );
+delete_option( 'p2flux_ap_pass_key' );
 delete_post_meta_by_key( '_p2flux_ap_price' );
 // The rule for paid files in the uploads folder.
 if ( is_file( wp_upload_dir()['basedir'] . '/.htaccess' ) ) {

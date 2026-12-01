@@ -586,6 +586,79 @@ await check('membership: a person never sees any of it', async () => {
 })
 wp('post', 'delete', member.id, '--force')
 
+// --- site pass: what the 0.7.0 reviews found ---------------------------------------------------------
+await check('site pass: never given away while P2Flux is down, even when the owner chose "free"', async () => {
+  setSettings({ pass_price: '2', api_down: 'free' })
+  clearTransients()
+  wp('option', 'update', 'p2flux_ap_fake', '{"down":true}', '--format=json')
+  try {
+    for (const payment of [undefined, pay('pass-down-1')]) {
+      const r = await get('/.well-known/x402/pass', { payment })
+      assert.equal(r.status, 503, r.text)
+      assert.equal(r.headers.get('p2flux-access-token'), null)
+    }
+  } finally {
+    wp('option', 'update', 'p2flux_ap_fake', '{}', '--format=json')
+    wp('transient', 'delete', 'p2flux_ap_ch_down_test')
+    setSettings()
+  }
+})
+await check('site pass: the same payment sent again (the answer was lost) gets the same pass, not a 402', async () => {
+  setSettings({ pass_price: '2' })
+  try {
+    const logged = () => wp('db', 'query', `SELECT COUNT(*) FROM wp_p2flux_ap_payments WHERE url LIKE '%/x402/pass'`, '--skip-column-names')
+    const rows = logged()
+    const a = await get('/.well-known/x402/pass', { payment: pay('pass-lost-1') })
+    assert.equal(a.status, 200, a.text)
+    const before = calls()
+    const b = await get('/.well-known/x402/pass', { payment: pay('pass-lost-1') })
+    assert.equal(b.status, 200, b.text)
+    assert.equal(b.headers.get('p2flux-access-token'), a.headers.get('p2flux-access-token'))
+    assert.equal(b.headers.get('p2flux-access-expires'), a.headers.get('p2flux-access-expires'))
+    assert.equal(calls(), before, 'nothing is asked of P2Flux again')
+    assert.equal(Number(logged()), Number(rows) + 1, 'logged once')
+  } finally {
+    setSettings()
+  }
+})
+await check('site pass: offered where it opens (posts, routes), not for paid files or the pass itself', async () => {
+  setSettings({ pass_price: '2' })
+  try {
+    assert.ok(JSON.parse((await get(rel(paid.url))).text).pass)
+    assert.ok(JSON.parse((await get('/wp-json/paid/v1/data')).text).pass, 'a paid route')
+    wp('eval', `wp_set_current_user(1); P2Flux_AP_Files::save( array( 'ID' => ${paidFile.id} ), array( 'p2flux_ap_price' => '0.3' ) );`)
+    const file = await get(rel(paidFile.url))
+    assert.equal(file.status, 402)
+    assert.equal(JSON.parse(file.text).pass, undefined, 'a paid file keeps its own price')
+    assert.equal(JSON.parse((await get('/.well-known/x402/pass')).text).pass, undefined)
+  } finally {
+    setSettings()
+  }
+})
+await check('site pass: a route answered to a pass holder is never cached', async () => {
+  setSettings({ pass_price: '2' })
+  try {
+    const token = (await get('/.well-known/x402/pass', { payment: pay('pass-rest-1') })).headers.get('p2flux-access-token')
+    const r = await get('/wp-json/paid/v1/data', { extra: { 'p2flux-access-token': token } })
+    assert.equal(r.status, 200)
+    assert.match(r.headers.get('cache-control') || '', /no-store/)
+  } finally {
+    setSettings()
+  }
+})
+await check('site pass: the owner can end every pass sold so far; new ones work', async () => {
+  setSettings({ pass_price: '2' })
+  try {
+    const old = (await get('/.well-known/x402/pass', { payment: pay('pass-end-1') })).headers.get('p2flux-access-token')
+    assert.equal((await get(rel(paid.url), { extra: { 'p2flux-access-token': old } })).status, 200)
+    wp('eval', `wp_set_current_user(1); update_option( 'p2flux_ap_settings', P2Flux_AP_Settings::sanitize( array( 'end_passes' => 'yes', 'paid_routes' => implode( "\\n", P2Flux_AP_Settings::get()['paid_routes'] ) ) + P2Flux_AP_Settings::get() ) );`)
+    assert.equal((await get(rel(paid.url), { extra: { 'p2flux-access-token': old } })).status, 402)
+    const fresh = (await get('/.well-known/x402/pass', { payment: pay('pass-end-2') })).headers.get('p2flux-access-token')
+    assert.equal((await get(rel(paid.url), { extra: { 'p2flux-access-token': fresh } })).status, 200)
+  } finally {
+    setSettings()
+  }
+})
 await check('uninstall removes settings, prices, log and cache; payments stay on chain', async () => {
   wp('eval', `define( 'WP_UNINSTALL_PLUGIN', true ); include WP_PLUGIN_DIR . '/p2flux-agent-paywall/uninstall.php';`)
   assert.equal(wp('db', 'query', "SHOW TABLES LIKE 'wp_p2flux_ap_payments'", '--skip-column-names'), '')
