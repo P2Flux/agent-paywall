@@ -135,6 +135,7 @@ Nothing about your visitors is sent. P2Flux terms: https://p2flux.com/terms.html
 = 0.7.0 =
 * New: site pass (optional). One payment for every paid post and route for the days you choose; the agent gets a token (P2Flux-Access-Token) and sends it back. An agent that lost the answer sends the same payment again and gets the same pass. Never sold for free while P2Flux is down. Settings: "End every pass sold so far".
 * New: preview (optional, off by default). Agents that have not paid see the title and a short summary, never the paid text.
+* Answers to AI agents now say "no-store" on every WordPress version (before 6.8, WordPress itself did not), so no shared cache keeps them.
 
 = 0.6.2 =
 * Fixed: a full-page cache (LiteSpeed Cache and others) could serve a paid page to AI agents for free, from a copy stored when a person visited. On LiteSpeed the plugin now adds a marked rule to .htaccess so AI agents and requests with a payment skip the cache, tells WP Rocket the same, and empties the cache when the rules change. Answers to agents are marked not cacheable for LiteSpeed too.

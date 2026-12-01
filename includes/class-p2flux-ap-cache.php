@@ -194,6 +194,8 @@ class P2Flux_AP_Cache {
 		do_action( 'litespeed_control_set_nocache', 'P2Flux Agent Paywall: answer to an AI agent' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- LiteSpeed Cache's own action.
 		if ( ! headers_sent() ) {
 			nocache_headers();
+			// WordPress before 6.8 sends no "no-store" in nocache_headers(); a shared cache may then keep the answer.
+			header( 'Cache-Control: no-store, private, no-cache, must-revalidate, max-age=0' );
 			header( 'X-LiteSpeed-Cache-Control: no-cache' );
 			header( 'Vary: User-Agent, PAYMENT-SIGNATURE, P2Flux-Access-Token', false );
 		}
