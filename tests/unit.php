@@ -292,6 +292,7 @@ $GLOBALS['wp_calls']   = array();
 $GLOBALS['wp_options'] = array();
 $GLOBALS['wp_home']    = sys_get_temp_dir() . '/p2flux-ap-unit-' . getmypid() . '/';
 @mkdir( $GLOBALS['wp_home'] );
+function wp_strip_all_tags( $text ) { return trim( strip_tags( (string) preg_replace( '@<(script|style)[^>]*?>.*?</\1>@si', '', (string) $text ) ) ); } // As WordPress core.
 function __( $text ) { return $text; }
 function apply_filters( $hook, $value ) { return $value; }
 function do_action( $hook ) { $GLOBALS['wp_calls'][] = $hook; }

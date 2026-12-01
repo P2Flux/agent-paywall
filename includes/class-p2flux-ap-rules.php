@@ -190,7 +190,7 @@ class P2Flux_AP_Rules {
 		$text = preg_replace( '#\[([a-zA-Z][\w-]*)[^\]]*\].*?\[/\1\]#s', ' ', $text );
 		$text = preg_replace( '/\[[^\]]*\]/', ' ', (string) $text );
 		$text = preg_replace( '#<(script|style)[^>]*>.*?</\1>#is', ' ', (string) $text );
-		$text = html_entity_decode( strip_tags( (string) $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = html_entity_decode( wp_strip_all_tags( (string) $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		$text = trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
 		if ( ! $own ) {
 			/* Never the whole post: at most a third of its words (so a short post is not given away),
