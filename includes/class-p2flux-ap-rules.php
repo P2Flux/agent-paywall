@@ -210,7 +210,7 @@ class P2Flux_AP_Rules {
 	/**
 	 * A site-pass token: 32 bytes as base64url (43 characters, the P2Flux-Access-Token format) - the expiry
 	 * (4 bytes), a nonce (4 bytes) and 24 bytes of HMAC-SHA256 over both. Nothing is stored: the site checks
-	 * it with its own key. Changing the key (WordPress salts) ends every pass.
+	 * it with its own key. A new key (option p2flux_ap_pass_key, "End every pass sold so far") ends every pass.
 	 *
 	 * @param int    $expires Unix time.
 	 * @param string $key     Secret.
