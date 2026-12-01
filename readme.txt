@@ -41,6 +41,8 @@ Fees are taken by smart contracts on the way to your wallet; P2Flux never holds 
 * A price for all posts, for chosen categories, or per post (a box in the editor). 0 makes a post free.
 * Files in the Media Library can have a price too - a PDF, a dataset, an image.
 * Your own REST API routes can be paid too, for sites that sell data.
+* A site pass (optional): one payment opens every paid post and route for the number of days you choose.
+* A preview for agents (optional): the title and a short summary before they pay, never the paid text.
 * In lists, feeds, search and the REST API, agents see the price instead of the text of paid posts.
 * Earnings on the settings page: today, this month, all time, and the last payments with a link to each transaction.
 * A listing in the P2Flux directory, so AI agents looking for content to buy can find your site.
