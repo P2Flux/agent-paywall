@@ -136,6 +136,24 @@ await check('a page that shows a record by its address: each record is a purchas
   assert.equal((await get(rel(paid.url), { payment: post, method: 'POST' })).status, 200)
   noOffer(await get(rel(paid.url), { payment: post, method: 'POST' }), 409, 'invalid_transaction_state')
 })
+await check('paid at an address WordPress redirects: the page is served there, once charged', async () => {
+  for (const [n, url] of [[1, rel(paid.url).replace(/\/$/, '')], [2, `/?p=${paid.id}`]]) {
+    const h = pay(`canon-${n}`)
+    for (let i = 0; i < 2; i++) {
+      const r = await get(url, { payment: h })
+      assert.equal(r.status, 200, `${url} ${r.status}`)
+      assert.match(r.text, /POST-SECRET/)
+    }
+  }
+})
+await check('a prepaid payment used before: P2Flux is asked, because its refusal carries the balance', async () => {
+  const h = pay('batch-again')
+  assert.equal((await get(rel(paid.url), { payment: h })).status, 200)
+  const before = calls()
+  assert.notEqual((await get(rel(paid2.url), { payment: h })).status, 200)
+  assert.equal(calls(), before + 1)
+  wp('db', 'query', `DELETE FROM wp_p2flux_ap_payments WHERE scheme = 'batch-settlement'`)
+})
 await check('after ten minutes it does not open the post any more either; after an upgrade an old record opens nothing', async () => {
   const key = (h) => 'p2flux_ap_used_' + createHash('sha256').update(h).digest('hex')
   wp('eval', `$k = '${key(pay('p1b'))}'; $u = get_transient( $k ); $u['at'] -= 601; set_transient( $k, $u, 600 ); set_transient( '${key(pay('old-1'))}', 1, 600 );`)
@@ -287,13 +305,16 @@ await check('WordPress routes stay free: listing /wp/v2/ as paid is not possible
 })
 
 // --- concurrency, outages ----------------------------------------------------------------------------
-await check('one payment on two requests at the same moment: one is served, one is refused', async () => {
+await check('one payment on two requests at the same moment: settled once, nobody is asked to pay again', async () => {
   memberPlugin(false)
   const h = pay('slow-race')
+  const rows = 1 + Number(wp('db', 'query', `SELECT COUNT(*) FROM wp_p2flux_ap_payments WHERE post_id = ${paid2.id}`, '--skip-column-names'))
   const [a, b] = await Promise.all([get(rel(paid2.url), { payment: h }), get(rel(paid2.url), { payment: h })])
-  const statuses = [a.status, b.status].sort()
-  assert.deepEqual(statuses, [200, 409])
-  assert.equal([a, b].filter((r) => /POST-SECRET-2/.test(r.text)).length, 1)
+  // Refused while the first one settles; served when it arrives after that (the web server may queue it).
+  const served = [a, b].filter((r) => r.status === 200 && /POST-SECRET-2/.test(r.text))
+  assert.ok(served.length >= 1)
+  for (const r of [a, b].filter((x) => !served.includes(x))) noOffer(r, 409, 'invalid_transaction_state')
+  assert.equal(wp('db', 'query', `SELECT COUNT(*) FROM wp_p2flux_ap_payments WHERE post_id = ${paid2.id}`, '--skip-column-names'), rows + '')
   // The refused copy did not wipe out what the first one bought.
   assert.equal((await get(rel(paid2.url), { payment: h })).status, 200)
   memberPlugin(true)

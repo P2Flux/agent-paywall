@@ -197,6 +197,10 @@ class P2Flux_AP_Gate {
 		$decision = self::charge( $price, $url, $post->ID, 'text/html' );
 		if ( true === $decision['ok'] ) {
 			self::$paid_post = $post->ID;
+			if ( self::payment_header() ) {
+				// Paid at an address WordPress redirects (no trailing slash, ?p=5): served here, the payment does not open the other one.
+				remove_action( 'template_redirect', 'redirect_canonical' );
+			}
 			return;
 		}
 		self::send( $decision );
@@ -346,7 +350,8 @@ class P2Flux_AP_Gate {
 		if ( false === $used && '' !== $key ) {
 			$used = get_transient( $key . '_x' );
 		}
-		if ( false !== $used ) {
+		// A prepaid one goes to P2Flux again: its refusal carries the balance the agent needs to go on.
+		if ( false !== $used && empty( $used['prepaid'] ) ) {
 			return self::do_not_pay_again( $settings, 'invalid_transaction_state', is_array( $used ) ? $used['tx'] : '' );
 		}
 		// An answer without a body must not cost anything: the price only, and the payment stays good for a GET.
@@ -391,6 +396,7 @@ class P2Flux_AP_Gate {
 				array(
 					'asked'    => self::asked_for( $post_id ),
 					'at'       => time(),
+					'prepaid'  => 'batch-settlement' === $scheme,
 					'tx'       => 'batch-settlement' === $scheme ? '' : $id,
 					'response' => (string) ( $answer['payment_response'] ?? '' ),
 				),
@@ -467,7 +473,7 @@ class P2Flux_AP_Gate {
 	/**
 	 * What a request reads, for opening exactly that again: the post and the address as it was sent, byte for byte -
 	 * two addresses that look alike once cleaned can show two records. '' when it cannot be opened again: a route (each
-	 * answer is a purchase), a request with a body, and a site where a membership plugin decides what a payment opens.
+	 * answer is a purchase), a POST, and a site where a membership plugin decides what a payment opens.
 	 *
 	 * @param int $post_id Post, 0 for a route.
 	 * @return string
