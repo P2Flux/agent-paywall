@@ -95,6 +95,14 @@ add_filter(
 		if ( 0 === strpos( $id, 'refund-' ) ) {
 			return $reply( 200, array( 'paid' => false, 'refunded' => true, 'reason' => 'refunded', 'network' => 'eip155:84532', 'scheme' => 'batch-settlement', 'payment_response' => base64_encode( '{"success":true,"amount":"900000"}' ) ) ); // phpcs:ignore
 		}
+		foreach ( array( 'pending-' => 'settlement_pending', 'unknown-' => 'unexpected_settle_error', 'settled-' => 'invalid_transaction_state' ) as $prefix => $reason ) {
+			if ( 0 === strpos( $id, $prefix ) ) {
+				return $reply( 200, array( 'paid' => false, 'reason' => $reason, 'transaction' => 'unknown-' === $prefix ? '' : '0x' . hash( 'sha256', $id ), 'network' => 'eip155:84532' ) );
+			}
+		}
+		if ( 0 === strpos( $id, 'busy-' ) ) {
+			return $reply( 429, array( 'error' => 'RATE_LIMITED' ) );
+		}
 		if ( 0 === strpos( $id, 'bad-' ) ) {
 			return $refuse( 'invalid_exact_evm_insufficient_balance' );
 		}

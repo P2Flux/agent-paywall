@@ -12,16 +12,18 @@ defined( 'ABSPATH' ) || exit;
  *
  * Humans and logged-in users pass untouched. An agent that opens a paid post or calls a paid route
  * gets HTTP 402 with the x402 requirement; one that sends a payment has it settled by P2Flux BEFORE
- * the content is built. One payment serves one response, once: a payment presented again - by the
- * same agent or by anyone it was shared with - is refused, as x402 requires. In lists, feeds and REST
+ * the content is built. One payment buys one post, once: sent again within minutes it opens that same
+ * post, for an agent that lost the answer; anywhere else, and later, it opens nothing. In lists, feeds and REST
  * collections an agent sees the price instead of the text of paid posts.
  */
 class P2Flux_AP_Gate {
 
 	/** A real x402 payment header is ~1.1 KB. */
 	const MAX_HEADER = 8192;
-	/** How long this site remembers a used payment, to refuse it without asking P2Flux. */
-	const USED_TTL = 600;
+	/** How long this site remembers a used payment, to answer for it without asking P2Flux. */
+	const USED_TTL = DAY_IN_SECONDS;
+	/** How long the payment that bought a post opens that same post again: its answer may have been lost. */
+	const AGAIN_SECONDS = 600;
 
 	/**
 	 * Post paid for in this request: its content is served in full.
@@ -29,6 +31,13 @@ class P2Flux_AP_Gate {
 	 * @var int
 	 */
 	private static $paid_post = 0;
+
+	/**
+	 * The REST request is answered without a body, or is not a purchase (HEAD, OPTIONS).
+	 *
+	 * @var bool
+	 */
+	private static $bodyless = false;
 
 	/**
 	 * Cached answer of is_agent() for this request.
@@ -261,7 +270,9 @@ class P2Flux_AP_Gate {
 			return $result;
 		}
 		P2Flux_AP_Cache::no_store();
-		$decision = self::charge( $price, rest_url( ltrim( $route, '/' ) ), $post ? $post->ID : 0, 'application/json' );
+		// WordPress lets a request name its method itself (_method), so the web server's word is not enough.
+		self::$bodyless = in_array( $request->get_method(), array( 'HEAD', 'OPTIONS' ), true );
+		$decision       = self::charge( $price, rest_url( ltrim( $route, '/' ) ), $post ? $post->ID : 0, 'application/json' );
 		if ( true === $decision['ok'] ) {
 			if ( $post ) {
 				self::$paid_post = $post->ID;
@@ -318,22 +329,35 @@ class P2Flux_AP_Gate {
 	public static function charge( $price, $url, $post_id, $mime_type ) {
 		$settings = P2Flux_AP_Settings::get();
 		$header   = self::payment_header();
-		if ( null === $header ) {
-			return self::required( $settings, $price, $url, $mime_type, $post_id, null );
-		}
 		if ( false === $header ) {
 			return self::required( $settings, $price, $url, $mime_type, $post_id, 'invalid_payload' );
 		}
 
-		// Used here before: refused without asking P2Flux. P2Flux would refuse it too - a payment settles once.
-		$key = 'p2flux_ap_used_' . hash( 'sha256', $header );
-		if ( false !== get_transient( $key ) ) {
-			return self::required( $settings, $price, $url, $mime_type, $post_id, 'invalid_transaction_state' );
+		// Used here before: answered without asking P2Flux, which would refuse it - a payment settles once.
+		$key  = null === $header ? '' : 'p2flux_ap_used_' . hash( 'sha256', $header );
+		$used = '' === $key ? false : get_transient( $key );
+		if ( is_array( $used ) && $post_id && (int) $used['post_id'] === (int) $post_id && $used['url'] === $url && time() - (int) $used['at'] < self::AGAIN_SECONDS ) {
+			/* The post this very payment bought: the agent may have lost the answer. Nothing is charged, logged or
+			 * granted again. Not for routes: what they answer can differ each time, so each answer is a purchase. */
+			if ( '' !== $used['response'] ) {
+				header( 'PAYMENT-RESPONSE: ' . $used['response'] );
+			}
+			return array( 'ok' => true );
+		}
+		if ( false === $used && '' !== $key ) {
+			$used = get_transient( $key . '_x' );
+		}
+		if ( false !== $used ) {
+			return self::do_not_pay_again( $settings, 'invalid_transaction_state', is_array( $used ) ? $used['tx'] : '' );
+		}
+		// An answer without a body must not cost anything: the price only, and the payment stays good for a GET.
+		if ( null === $header || self::$bodyless || in_array( $_SERVER['REQUEST_METHOD'] ?? '', array( 'HEAD', 'OPTIONS' ), true ) ) {
+			return self::required( $settings, $price, $url, $mime_type, $post_id, null );
 		}
 		/* Every header costs a call to P2Flux, and P2Flux limits those per site. A flood of junk headers
 		 * from one address must not use the site's allowance up for everyone: it is answered 402 here. */
 		if ( self::redeems_exhausted() ) {
-			return self::required( $settings, $price, $url, $mime_type, $post_id, 'rate_limited' );
+			return self::do_not_pay_again( $settings, 'rate_limited' );
 		}
 
 		$answer = P2Flux_AP_Client::redeem( $settings['wallet'], $price, $header, $url, $settings['environment'] );
@@ -343,7 +367,7 @@ class P2Flux_AP_Gate {
 			 * and never a 503 for every honest agent because one address sent junk. */
 			if ( 'p2flux_ap_refused' === $answer->get_error_code() ) {
 				$status = (int) ( ( (array) $answer->get_error_data() )['status'] ?? 0 );
-				return self::required( $settings, $price, $url, $mime_type, $post_id, 429 === $status ? 'rate_limited' : 'payment_refused' );
+				return 429 === $status ? self::do_not_pay_again( $settings, 'rate_limited' ) : self::required( $settings, $price, $url, $mime_type, $post_id, 'payment_refused' );
 			}
 			return self::unavailable( $settings );
 		}
@@ -360,10 +384,20 @@ class P2Flux_AP_Gate {
 			return self::unavailable( $settings );
 		}
 		if ( ! empty( $answer['paid'] ) ) {
-			set_transient( $key, 1, self::USED_TTL );
 			$scheme = isset( $answer['scheme'] ) ? (string) $answer['scheme'] : 'exact';
 			// A prepaid request has no transaction of its own: its receipt identifies it.
-			$id    = 'batch-settlement' === $scheme ? (string) ( $answer['receipt'] ?? '' ) : (string) ( $answer['transaction'] ?? '' );
+			$id = 'batch-settlement' === $scheme ? (string) ( $answer['receipt'] ?? '' ) : (string) ( $answer['transaction'] ?? '' );
+			set_transient(
+				$key,
+				array(
+					'post_id'  => (int) $post_id,
+					'url'      => $url,
+					'at'       => time(),
+					'tx'       => 'batch-settlement' === $scheme ? '' : $id,
+					'response' => (string) ( $answer['payment_response'] ?? '' ),
+				),
+				self::USED_TTL
+			);
 			$agent = P2Flux_AP_Botauth::verified_agent();
 			P2Flux_AP_Log::insert( $post_id, $url, P2Flux_AP_Rules::units( $price ), (string) ( $answer['payer'] ?? '' ), $id, (string) ( $answer['network'] ?? '' ), $scheme, $agent );
 			if ( ! empty( $answer['payment_response'] ) ) {
@@ -416,14 +450,57 @@ class P2Flux_AP_Gate {
 			);
 		}
 		$reason = isset( $answer['reason'] ) ? (string) $answer['reason'] : 'payment_refused';
+		$tx     = isset( $answer['transaction'] ) && is_string( $answer['transaction'] ) ? $answer['transaction'] : '';
 		if ( 'invalid_transaction_state' === $reason ) {
-			set_transient( $key, 1, self::USED_TTL );
+			// Beside the record of the purchase, never over it: a copy of the payment can be refused while the first is served.
+			set_transient( $key . '_x', array( 'tx' => $tx ), self::USED_TTL );
+		}
+		// Settled before, on its way, or not known: asking for another payment here would charge the agent twice.
+		if ( in_array( $reason, array( 'invalid_transaction_state', 'settlement_pending', 'unexpected_settle_error' ), true ) && empty( $answer['payment_required'] ) ) {
+			return self::do_not_pay_again( $settings, $reason, $tx );
 		}
 		// A prepaid refusal carries its own 402: the channel state the agent resynchronises to.
 		if ( ! empty( $answer['payment_required'] ) && is_string( $answer['payment_required'] ) ) {
 			return self::forwarded( $answer['payment_required'], $reason );
 		}
 		return self::required( $settings, $price, $url, $mime_type, $post_id, $reason );
+	}
+
+	/**
+	 * The answer to a payment that did settle, or may have: what is known about it, and no new offer.
+	 *
+	 * @param array  $settings Settings.
+	 * @param string $reason   invalid_transaction_state, settlement_pending, unexpected_settle_error or rate_limited.
+	 * @param string $tx       The transaction, when P2Flux named it.
+	 * @return array
+	 */
+	private static function do_not_pay_again( array $settings, $reason, $tx = '' ) {
+		$known    = array(
+			'invalid_transaction_state' => array( 409, 0, 'This payment was already used. Nothing more was charged. Look at its transaction before you pay again.' ),
+			'settlement_pending'        => array( 409, 5, 'This payment was sent and is not confirmed yet. Send the same payment again in a few seconds; do not sign a new one.' ),
+			'unexpected_settle_error'   => array( 409, 10, 'It is not known yet whether this payment settled. Send the same payment again; do not sign a new one.' ),
+			'rate_limited'              => array( 429, 60, 'Too many payments at once: this one was not looked at. Send the same payment again in a minute; do not sign a new one.' ),
+		);
+		$tx       = 1 === preg_match( '/^0x[0-9a-fA-F]{64}$/', (string) $tx ) ? (string) $tx : '';
+		$network  = P2Flux_AP_Client::network( $settings['environment'] );
+		$response = array(
+			'success'     => false,
+			'errorReason' => $reason,
+			'transaction' => $tx,
+			'network'     => $network,
+		);
+		return array(
+			'ok'      => false,
+			'status'  => $known[ $reason ][0],
+			'headers' => array( 'PAYMENT-RESPONSE' => base64_encode( wp_json_encode( $response ) ) ) // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- the x402 header format.
+				+ ( $known[ $reason ][1] ? array( 'Retry-After' => (string) $known[ $reason ][1] ) : array() ),
+			'body'    => array(
+				'error'       => $reason,
+				'message'     => $known[ $reason ][2],
+				'transaction' => $tx,
+				'network'     => $network,
+			),
+		);
 	}
 
 	/**
@@ -669,6 +746,7 @@ class P2Flux_AP_Gate {
 	 */
 	public static function reset() {
 		self::$agent     = null;
+		self::$bodyless  = false;
 		self::$pass      = null;
 		self::$paid_post = 0;
 	}

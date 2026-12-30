@@ -4,7 +4,7 @@ Tags: ai, paywall, x402, usdc, crypto
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.7.0
+Stable tag: 0.7.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -67,7 +67,7 @@ Any wallet that can receive USDC on the Base network - for example Coinbase Wall
 
 = Can someone pay once and read many pages? =
 
-An agent can pay once into a prepaid balance and then read many pages from it, each with a signature instead of a transaction. Each page is still paid at its price, from that balance. Each payment opens one page once: the same payment sent again - by the same agent or by anyone it was passed to - is refused, as the x402 standard requires. Prepaid can be switched off in the settings; then every page is paid on its own.
+An agent can pay once into a prepaid balance and then read many pages from it, each with a signature instead of a transaction. Each page is still paid at its price, from that balance. A payment is collected once, and buys one page. If the agent loses the answer, the same payment sent again within ten minutes opens the same post or file again and is not charged again - for the agent, or for anyone it passed the payment to. For another page, for a paid route, or later, it opens nothing; the agent is told that the payment was used, with its transaction where it is known, and is not asked for a new one. Prepaid can be switched off in the settings; then every page is paid on its own.
 
 You can also offer a site pass (optional, in the settings): one payment for every paid post and route for a number of days you choose. The agent gets a token and sends it with later requests; the P2Flux MCP server does this on its own. Paid files keep their own price. The pass opens every paid post and route, also those with a higher price or priced by a membership plugin, and whoever holds the token can use it. Emptying the pass price stops new sales; "End every pass sold so far" stops the passes already sold (buyers are not refunded).
 
@@ -94,6 +94,10 @@ You choose: agents are asked to come back later (default), or they read for free
 = I use a page cache or a CDN. =
 
 A cache that stores whole pages may serve a paid post to an agent before WordPress runs. The plugin marks every answer to an agent as not cacheable. On LiteSpeed it adds a rule at the top of your .htaccess (between "# BEGIN P2Flux Agent Paywall" and "# END P2Flux Agent Paywall", removed when you deactivate the plugin) so AI agents and payments skip the cache; if the file cannot be written, the settings page shows the lines to add. WP Rocket is told to skip AI agents. The cache is emptied when these rules change. Other page caches and CDNs (W3 Total Cache, WP Super Cache, Cloudflare, host caches) must be told to bypass requests from AI crawlers. Press "Test my paywall" on the settings page: it tells you whether an agent is asked to pay, which cache answered if not, and what to change. The steps for common caches and CDNs: https://p2flux.com/docs/agent-paywall.html#caches
+
+= My site is behind a proxy. =
+
+A site accepts 60 payments a minute from one address, so that a flood of invalid payments does not use up the site's allowance at P2Flux. If your proxy hides the visitors' addresses, all agents count as one. Let your web server restore the real address from your proxy only (nginx: `set_real_ip_from` and `real_ip_header`; Apache: `mod_remoteip`). The plugin does not read forwarded address headers itself, because anyone can send them.
 
 = Are images and files protected? =
 
@@ -133,6 +137,11 @@ Nothing about your visitors is sent. P2Flux terms: https://p2flux.com/terms.html
 5. What an AI agent gets: 402 Payment Required with the price.
 
 == Changelog ==
+
+= 0.7.1 =
+* Fix: a HEAD or OPTIONS request that carries a payment is never charged; the payment stays good for reading the page.
+* Fix: an agent that paid and lost the answer gets the same post or file again when it sends the same payment within ten minutes. It is not charged again.
+* Fix: a payment that was used, is not confirmed yet, or whose outcome is not known is no longer answered with a new offer to pay. The agent is told which it is (HTTP 409), with the transaction where it is known. Too many payments at once: HTTP 429.
 
 = 0.7.0 =
 * New: site pass (optional). One payment for every paid post and route for the days you choose; the agent gets a token (P2Flux-Access-Token) and sends it back. An agent that lost the answer sends the same payment again and gets the same pass. Never sold for free while P2Flux is down. Settings: "End every pass sold so far".
