@@ -95,9 +95,9 @@ add_filter(
 		if ( 0 === strpos( $id, 'refund-' ) ) {
 			return $reply( 200, array( 'paid' => false, 'refunded' => true, 'reason' => 'refunded', 'network' => 'eip155:84532', 'scheme' => 'batch-settlement', 'payment_response' => base64_encode( '{"success":true,"amount":"900000"}' ) ) ); // phpcs:ignore
 		}
-		foreach ( array( 'pending-' => 'settlement_pending', 'unknown-' => 'unexpected_settle_error', 'settled-' => 'invalid_transaction_state' ) as $prefix => $reason ) {
+		foreach ( array( 'pending-' => 'settlement_pending', 'unknown-' => 'unexpected_settle_error', 'settled-' => 'invalid_transaction_state', 'outside-' => 'paid_outside_facilitator', 'dry-' => 'unexpected_settle_error' ) as $prefix => $reason ) {
 			if ( 0 === strpos( $id, $prefix ) ) {
-				return $reply( 200, array( 'paid' => false, 'reason' => $reason, 'transaction' => 'unknown-' === $prefix ? '' : '0x' . hash( 'sha256', $id ), 'network' => 'eip155:84532' ) );
+				return $reply( 200, array( 'paid' => false, 'reason' => $reason, 'transaction' => 'unknown-' === $prefix ? '' : '0x' . hash( 'sha256', $id ), 'network' => 'eip155:84532' ) + ( 'dry-' === $prefix ? array( 'nothing_sent' => true ) : array() ) );
 			}
 		}
 		if ( 0 === strpos( $id, 'busy-' ) ) {
@@ -116,7 +116,7 @@ add_filter(
 			return $refuse( 'invalid_transaction_state' );
 		}
 		if ( 0 === strpos( $id, 'slow-' ) ) {
-			usleep( 800000 );
+			sleep( 5 );
 		}
 		$tx = '0x' . hash( 'sha256', $id );
 		if ( 0 === strpos( $id, 'batch-' ) ) {

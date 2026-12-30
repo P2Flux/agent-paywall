@@ -12,7 +12,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
-if ( ! is_array( get_option( 'p2flux_ap_fake' ) ) ) {
+// `nomember`: a site without a membership plugin.
+if ( ! is_array( get_option( 'p2flux_ap_fake' ) ) || ! empty( get_option( 'p2flux_ap_fake' )['nomember'] ) ) {
 	return;
 }
 

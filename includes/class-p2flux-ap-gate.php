@@ -336,9 +336,8 @@ class P2Flux_AP_Gate {
 		// Used here before: answered without asking P2Flux, which would refuse it - a payment settles once.
 		$key  = null === $header ? '' : 'p2flux_ap_used_' . hash( 'sha256', $header );
 		$used = '' === $key ? false : get_transient( $key );
-		if ( is_array( $used ) && $post_id && (int) $used['post_id'] === (int) $post_id && $used['url'] === $url && time() - (int) $used['at'] < self::AGAIN_SECONDS ) {
-			/* The post this very payment bought: the agent may have lost the answer. Nothing is charged, logged or
-			 * granted again. Not for routes: what they answer can differ each time, so each answer is a purchase. */
+		if ( is_array( $used ) && '' !== $used['asked'] && self::asked_for( $post_id ) === $used['asked'] && time() - (int) $used['at'] < self::AGAIN_SECONDS ) {
+			// What this very payment bought: the agent may have lost the answer. Nothing is charged, logged or granted again.
 			if ( '' !== $used['response'] ) {
 				header( 'PAYMENT-RESPONSE: ' . $used['response'] );
 			}
@@ -390,8 +389,7 @@ class P2Flux_AP_Gate {
 			set_transient(
 				$key,
 				array(
-					'post_id'  => (int) $post_id,
-					'url'      => $url,
+					'asked'    => self::asked_for( $post_id ),
 					'at'       => time(),
 					'tx'       => 'batch-settlement' === $scheme ? '' : $id,
 					'response' => (string) ( $answer['payment_response'] ?? '' ),
@@ -456,7 +454,7 @@ class P2Flux_AP_Gate {
 			set_transient( $key . '_x', array( 'tx' => $tx ), self::USED_TTL );
 		}
 		// Settled before, on its way, or not known: asking for another payment here would charge the agent twice.
-		if ( in_array( $reason, array( 'invalid_transaction_state', 'settlement_pending', 'unexpected_settle_error' ), true ) && empty( $answer['payment_required'] ) ) {
+		if ( in_array( $reason, array( 'invalid_transaction_state', 'settlement_pending', 'unexpected_settle_error', 'paid_outside_facilitator', 'invalid_exact_evm_nonce_already_used' ), true ) && empty( $answer['payment_required'] ) && empty( $answer['nothing_sent'] ) ) {
 			return self::do_not_pay_again( $settings, $reason, $tx );
 		}
 		// A prepaid refusal carries its own 402: the channel state the agent resynchronises to.
@@ -467,17 +465,36 @@ class P2Flux_AP_Gate {
 	}
 
 	/**
+	 * What a request reads, for opening exactly that again: the post and the address as it was sent, byte for byte -
+	 * two addresses that look alike once cleaned can show two records. '' when it cannot be opened again: a route (each
+	 * answer is a purchase), a request with a body, and a site where a membership plugin decides what a payment opens.
+	 *
+	 * @param int $post_id Post, 0 for a route.
+	 * @return string
+	 */
+	private static function asked_for( $post_id ) {
+		// Compared only, never shown or stored as it is.
+		$uri = isset( $_SERVER['REQUEST_URI'] ) ? (string) $_SERVER['REQUEST_URI'] : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		if ( ! $post_id || '' === $uri || ! in_array( $_SERVER['REQUEST_METHOD'] ?? '', array( 'GET', 'HEAD' ), true ) || has_filter( 'p2flux_ap_price' ) || has_action( 'p2flux_ap_paid' ) ) {
+			return '';
+		}
+		return hash( 'sha256', $post_id . '|' . $uri );
+	}
+
+	/**
 	 * The answer to a payment that did settle, or may have: what is known about it, and no new offer.
 	 *
 	 * @param array  $settings Settings.
-	 * @param string $reason   invalid_transaction_state, settlement_pending, unexpected_settle_error or rate_limited.
+	 * @param string $reason   One of the reasons below.
 	 * @param string $tx       The transaction, when P2Flux named it.
 	 * @return array
 	 */
 	private static function do_not_pay_again( array $settings, $reason, $tx = '' ) {
 		$known    = array(
 			'invalid_transaction_state' => array( 409, 0, 'This payment was already used. Nothing more was charged. Look at its transaction before you pay again.' ),
+			'invalid_exact_evm_nonce_already_used' => array( 409, 0, 'This payment authorization was already used. Nothing more was charged. Look at it on the chain before you pay again.' ),
 			'settlement_pending'        => array( 409, 5, 'This payment was sent and is not confirmed yet. Send the same payment again in a few seconds; do not sign a new one.' ),
+			'paid_outside_facilitator'  => array( 409, 0, 'This payment reached the seller outside P2Flux, so it cannot open the page here. Do not pay again; contact the site.' ),
 			'unexpected_settle_error'   => array( 409, 10, 'It is not known yet whether this payment settled. Send the same payment again; do not sign a new one.' ),
 			'rate_limited'              => array( 429, 60, 'Too many payments at once: this one was not looked at. Send the same payment again in a minute; do not sign a new one.' ),
 		);
@@ -630,7 +647,10 @@ class P2Flux_AP_Gate {
 			'ok'      => false,
 			'status'  => 503,
 			'headers' => array( 'Retry-After' => '60' ),
-			'body'    => array( 'error' => 'payment_service_unavailable' ),
+			'body'    => array(
+				'error'   => 'payment_service_unavailable',
+				'message' => 'If you sent a payment, it may have settled. Send the same payment again in a minute; do not sign a new one.',
+			),
 		);
 	}
 

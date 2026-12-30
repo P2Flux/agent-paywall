@@ -67,7 +67,7 @@ Any wallet that can receive USDC on the Base network - for example Coinbase Wall
 
 = Can someone pay once and read many pages? =
 
-An agent can pay once into a prepaid balance and then read many pages from it, each with a signature instead of a transaction. Each page is still paid at its price, from that balance. A payment is collected once, and buys one page. If the agent loses the answer, the same payment sent again within ten minutes opens the same post or file again and is not charged again - for the agent, or for anyone it passed the payment to. For another page, for a paid route, or later, it opens nothing; the agent is told that the payment was used, with its transaction where it is known, and is not asked for a new one. Prepaid can be switched off in the settings; then every page is paid on its own.
+An agent can pay once into a prepaid balance and then read many pages from it, each with a signature instead of a transaction. Each page is still paid at its price, from that balance. A payment is collected once, and buys one page. If the agent loses the answer, the same payment sent again to the same address within ten minutes opens the same post or file again and is not charged again - for the agent, or for anyone it passed the payment to. Anywhere else, or later, it opens nothing: the agent is told that the payment was used, with its transaction where it is known. The same happens on paid routes, on sites where a membership plugin decides what a payment opens, and when your site itself was interrupted before it learned of the payment. Prepaid can be switched off in the settings; then every page is paid on its own.
 
 You can also offer a site pass (optional, in the settings): one payment for every paid post and route for a number of days you choose. The agent gets a token and sends it with later requests; the P2Flux MCP server does this on its own. Paid files keep their own price. The pass opens every paid post and route, also those with a higher price or priced by a membership plugin, and whoever holds the token can use it. Emptying the pass price stops new sales; "End every pass sold so far" stops the passes already sold (buyers are not refunded).
 
@@ -140,7 +140,7 @@ Nothing about your visitors is sent. P2Flux terms: https://p2flux.com/terms.html
 
 = 0.7.1 =
 * Fix: a HEAD or OPTIONS request that carries a payment is never charged; the payment stays good for reading the page.
-* Fix: an agent that paid and lost the answer gets the same post or file again when it sends the same payment within ten minutes. It is not charged again.
+* Fix: an agent that paid and lost the answer gets the same post or file again when it sends the same payment to the same address within ten minutes. It is not charged again. Not on sites where a membership plugin decides what a payment opens.
 * Fix: a payment that was used, is not confirmed yet, or whose outcome is not known is no longer answered with a new offer to pay. The agent is told which it is (HTTP 409), with the transaction where it is known. Too many payments at once: HTTP 429.
 
 = 0.7.0 =

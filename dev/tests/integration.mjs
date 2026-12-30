@@ -102,10 +102,17 @@ const noOffer = (r, status, reason) => {
   assert.deepEqual([said.success, said.errorReason, JSON.parse(r.text).error], [false, reason, reason])
   return said
 }
+const memberPlugin = (on) => wp('option', 'update', 'p2flux_ap_fake', on ? '{}' : '{"nomember":true}', '--format=json')
+await check('a membership plugin decides what a payment opens: then it is not opened again without that plugin', async () => {
+  assert.equal(noOffer(await get(rel(paid.url), { payment: pay('p1') }), 409, 'invalid_transaction_state').transaction.length, 66)
+  wp('db', 'query', 'DELETE FROM wp_p2flux_ap_payments')
+})
+memberPlugin(false)
+await get(rel(paid.url), { payment: pay('p1b') })
 await check('the answer was lost: the same payment opens the same post again - not charged, asked or logged again', async () => {
   const before = calls()
-  for (const url of [paid.url, paid.url.replace(/\/$/, '')]) {
-    const r = await fetch(url, { headers: { 'user-agent': GPT, 'payment-signature': pay('p1') } })
+  for (const url of [paid.url, paid.url]) {
+    const r = await fetch(url, { headers: { 'user-agent': GPT, 'payment-signature': pay('p1b') } })
     const text = await r.text()
     assert.equal(r.status, 200)
     assert.match(text, /POST-SECRET-1/)
@@ -117,13 +124,22 @@ await check('the answer was lost: the same payment opens the same post again - n
 })
 await check('that payment opens nothing else, and is told so without a new offer', async () => {
   const before = calls()
-  for (const url of [rel(paid2.url), `${rel(paid.url)}?record=2`, `/wp-json/wp/v2/posts/${paid2.id}`, `/wp-json/wp/v2/posts/${paid.id}`]) assert.match(noOffer(await get(url, { payment: pay('p1') }), 409, 'invalid_transaction_state').transaction, /^0x[0-9a-f]{64}$/, url)
+  for (const url of [rel(paid2.url), `${rel(paid.url)}?record=2`, `${rel(paid.url)}?`, `/index.php?p=${paid.id}`, `/wp-json/wp/v2/posts/${paid2.id}`, `/wp-json/wp/v2/posts/${paid.id}`]) assert.match(noOffer(await get(url, { payment: pay('p1b') }), 409, 'invalid_transaction_state').transaction, /^0x[0-9a-f]{64}$/, url)
   assert.equal(calls(), before)
+})
+await check('a page that shows a record by its address: each record is a purchase, however the address is written', async () => {
+  const h = pay('rec-1')
+  assert.equal((await get(`${rel(paid.url)}?record=1&record%0a=2`, { payment: h })).status, 200)
+  assert.equal((await get(`${rel(paid.url)}?record=1&record%0a=2`, { payment: h })).status, 200)
+  noOffer(await get(`${rel(paid.url)}?record%0a=1&record=2`, { payment: h }), 409, 'invalid_transaction_state')
+  const post = pay('rec-2')
+  assert.equal((await get(rel(paid.url), { payment: post, method: 'POST' })).status, 200)
+  noOffer(await get(rel(paid.url), { payment: post, method: 'POST' }), 409, 'invalid_transaction_state')
 })
 await check('after ten minutes it does not open the post any more either; after an upgrade an old record opens nothing', async () => {
   const key = (h) => 'p2flux_ap_used_' + createHash('sha256').update(h).digest('hex')
-  wp('eval', `$k = '${key(pay('p1'))}'; $u = get_transient( $k ); $u['at'] -= 601; set_transient( $k, $u, 600 ); set_transient( '${key(pay('old-1'))}', 1, 600 );`)
-  noOffer(await get(rel(paid.url), { payment: pay('p1') }), 409, 'invalid_transaction_state')
+  wp('eval', `$k = '${key(pay('p1b'))}'; $u = get_transient( $k ); $u['at'] -= 601; set_transient( $k, $u, 600 ); set_transient( '${key(pay('old-1'))}', 1, 600 );`)
+  noOffer(await get(rel(paid.url), { payment: pay('p1b') }), 409, 'invalid_transaction_state')
   assert.equal(noOffer(await get(rel(paid.url), { payment: pay('old-1') }), 409, 'invalid_transaction_state').transaction, '')
 })
 await check('settled, but this site never heard so (it was ended): said, with the transaction - also the second time', async () => {
@@ -132,12 +148,17 @@ await check('settled, but this site never heard so (it was ended): said, with th
   assert.equal(calls(), before + 1)
 })
 await check('pending, not known, too many: send the same payment again, no new offer', async () => {
-  for (const [id, status, reason, wait] of [['pending-1', 409, 'settlement_pending', '5'], ['unknown-1', 409, 'unexpected_settle_error', '10'], ['busy-1', 429, 'rate_limited', '60']]) {
+  for (const [id, status, reason, wait] of [['pending-1', 409, 'settlement_pending', '5'], ['unknown-1', 409, 'unexpected_settle_error', '10'], ['busy-1', 429, 'rate_limited', '60'], ['outside-1', 409, 'paid_outside_facilitator', null]]) {
     const r = await get(rel(paid.url), { payment: pay(id) })
     noOffer(r, status, reason)
     assert.equal(r.headers.get('retry-after'), wait)
-    assert.match(JSON.parse(r.text).message, /Send the same payment again/)
+    assert.match(JSON.parse(r.text).message, wait ? /Send the same payment again/ : /Do not pay again/)
   }
+})
+await check('certain that nothing was sent: that payment is over, so a new offer', async () => {
+  const r = await get(rel(paid.url), { payment: pay('dry-1') })
+  assert.equal(r.status, 402)
+  assert.equal(decode(r.headers.get('payment-required')).error, 'unexpected_settle_error')
 })
 await check('HEAD and OPTIONS never use a payment up: the price, no content - and a GET with the same payment is served', async () => {
   const raw = (path, method, h) => fetch(SITE + path, { method, headers: { 'user-agent': GPT, 'payment-signature': h } }).then(async (r) => ({ status: r.status, text: await r.text(), offer: r.headers.get('payment-required') }))
@@ -160,9 +181,10 @@ await check('HEAD and OPTIONS never use a payment up: the price, no content - an
   assert.equal(calls(), before + 4)
 })
 await check('a route is bought once per answer: the same payment does not run it again', async () => {
-  assert.equal((await get('/wp-json/paid/v1/data', { payment: pay('route-1') })).status, 200)
-  noOffer(await get('/wp-json/paid/v1/data', { payment: pay('route-1') }), 409, 'invalid_transaction_state')
+  assert.equal((await get('/wp-json/paid/v1/data', { payment: pay('route-once') })).status, 200)
+  noOffer(await get('/wp-json/paid/v1/data', { payment: pay('route-once') }), 409, 'invalid_transaction_state')
 })
+memberPlugin(true)
 await check('a payment P2Flux refuses gets 402 with the reason', async () => {
   const r = await get(rel(paid2.url), { payment: pay('bad-1') })
   assert.equal(r.status, 402)
@@ -266,6 +288,7 @@ await check('WordPress routes stay free: listing /wp/v2/ as paid is not possible
 
 // --- concurrency, outages ----------------------------------------------------------------------------
 await check('one payment on two requests at the same moment: one is served, one is refused', async () => {
+  memberPlugin(false)
   const h = pay('slow-race')
   const [a, b] = await Promise.all([get(rel(paid2.url), { payment: h }), get(rel(paid2.url), { payment: h })])
   const statuses = [a.status, b.status].sort()
@@ -273,6 +296,7 @@ await check('one payment on two requests at the same moment: one is served, one 
   assert.equal([a, b].filter((r) => /POST-SECRET-2/.test(r.text)).length, 1)
   // The refused copy did not wipe out what the first one bought.
   assert.equal((await get(rel(paid2.url), { payment: h })).status, 200)
+  memberPlugin(true)
 })
 await check('P2Flux unreachable: agents get 503 and Retry-After; people never notice', async () => {
   clearTransients()
